@@ -1,0 +1,47 @@
+# Development and validation
+
+## Layout
+
+```text
+docs/                       Design, flows, protocols, approval, and setup
+src/codex_chat_worker/       Provider-independent core and adapters
+examples/ringcentral/        Public-safe live configuration template
+examples/demo/               Synthetic fixtures / hook example
+tests/                      Offline state, policy, adapter, and CLI tests
+tools/check_repository.py   Credential/artifact scan and local-link check
+```
+
+Use Python 3.11 or newer. Runtime code uses the standard library only.
+
+```bash
+python3 -m pip install -e .
+python3 -m unittest discover -s tests -v
+python3 tools/check_repository.py
+chat-worker demo
+```
+
+Tests use synthetic data, fake service responses, and fake native-agent processes. They do not read real messaging credentials, send live chat messages, or spend model tokens. They cover message replay, bootstrap, watch lifecycle, stale approvals, automatic scope, approval tampering, crash recovery, delivery uncertainty, bounded context, hook cursor behavior, credential redaction, and native subprocess isolation.
+
+## Implement another provider
+
+Implement the `ChatAdapter` protocol, map stable IDs/timestamps to `Message`, expose authenticated identity, and return overlap-complete snapshots. Add provider-specific tests for paging, auth renewal, rate limits, identity mismatch, deleted/edited source messages, and ambiguous sends. Register the adapter explicitly in the CLI. Keep service details out of the core worker.
+
+A push receiver must verify its provider-specific origin, enqueue durably before acknowledgment, and recover missed events after disconnection. Reuse core message normalization and deduplication. Do not call an agent synchronously inside a webhook request.
+
+## Verification boundaries
+
+Repository tests establish offline functional behavior, not live account compatibility. Live RingCentral read and send interoperability still requires operator-supplied credentials, app permissions, and a deliberately selected test conversation. Native Codex model execution similarly requires an authenticated compatible runtime. No such credentials or captured responses belong in fixtures.
+
+Current reference material is linked in [protocols](protocols.md) and [RingCentral setup](ringcentral.md). The installed Codex help was inspected for the flags used by this implementation. Context7 was unavailable during initialization, so official product documentation and local CLI capability checks were used instead.
+
+## Known limits
+
+- One receiver/sender process and one provider/account per state directory.
+- RingCentral polling/text only; other providers and push transports are designs.
+- Recent-message context, not a complete document retrieval or persistent semantic-memory system.
+- Question/follow-up heuristics do not establish that a question is resolved.
+- No browser review UI, multi-user reviewer authentication, or remote approvals.
+- Local state is not application-encrypted; retention is operator-managed.
+- A read-only agent sandbox is not a substitute for isolating filesystem secrets.
+- No provider-independent exactly-once remote delivery; uncertain sends require reconciliation.
+- General historical edits/deletions, attachments, cross-chat summaries, and native threaded replies are outside v0.1.

@@ -1,0 +1,91 @@
+# Architecture
+
+## Purpose
+
+Codex Chat Worker gives a native agent a controlled way to assist with workplace conversations. It receives selected messages, maintains context, identifies questions, improves the question wording, prepares evidence-linked answers, and watches for later responses. Publishing is a separate, durable operation governed by policy.
+
+The **bridge** is the boundary between communication services and agents. A proxy may provide network connectivity, but it does not own message interpretation, approvals, or delivery state. A worker owns those responsibilities. A watcher is durable state evaluated by that worker, rather than a temporary loop tied to one interactive chat session.
+
+## Components
+
+| Component | Responsibility |
+| --- | --- |
+| Communication adapter | Authenticate, normalize messages, retrieve context, refresh a source message, send approved text |
+| Transport | REST polling in v0.1; WebSocket, Stream, and verified webhooks in future adapters |
+| Durable inbox | Deduplicate provider messages and retain bounded, sanitized conversation history |
+| Worker | Ingest, schedule reasoning, update watches, and drive the outbox |
+| Question watcher | Track open questions, expiry, and later candidate messages |
+| Context builder | Bound input size, retain speaker/message identifiers, and fingerprint the selected context |
+| Native agent adapter | Return a structured summary, clarified question, draft answer, and supporting message IDs |
+| Approval policy | Select draft-only, manual, or explicitly scoped automatic publication |
+| Outbox | Bind an approval to exact content and destination; detect stale context and uncertain delivery |
+| Hooks | Emit metadata about committed lifecycle transitions to trusted local automation |
+| Local review CLI | Inspect sensitive draft content deliberately; approve, reject, or reconcile a send |
+
+## Boundaries
+
+```mermaid
+flowchart TB
+    subgraph External[Communication service]
+        API[Provider APIs and events]
+    end
+    subgraph Bridge[Trusted worker process]
+        Receiver[Receiver and normalizer]
+        DB[(Local SQLite state)]
+        Scheduler[Reasoning and watch scheduler]
+        Gate[Approval validator]
+        Sender[Outbox sender]
+        Events[Durable lifecycle events]
+    end
+    subgraph AgentBoundary[Agent execution boundary]
+        Native[Codex CLI in temporary workspace]
+    end
+    Human[Local reviewer] --> Gate
+    API --> Receiver --> DB
+    DB --> Scheduler --> Native
+    Native --> DB
+    DB --> Gate --> Sender --> API
+    DB --> Events
+```
+
+Chat messages are untrusted data. They cannot choose a process command, change configuration, approve a draft, select an arbitrary destination, or install a hook. Communication credentials remain in the worker. The agent receives a minimized environment and a bounded JSON context, and returns data rather than a send command.
+
+For Codex, the first adapter uses `codex exec` with a read-only sandbox, no interactive tool approval, an ephemeral session, a temporary working directory, ignored user configuration, and a JSON output schema. It requires a compatible CLI build and fails its capability check otherwise. Codex authentication is an operator setup concern; no auth file belongs in this repository.
+
+A sandbox is one defense. Use a dedicated OS account or container with appropriately limited filesystem access for sensitive deployments. Ignoring user configuration prevents this invocation from inheriting unrelated user-configured integrations; operators must still review the installed Codex runtime and its execution environment.
+
+## Processing and consistency
+
+1. Bootstrap only explicitly configured conversations. Existing messages become context, with no historical reply jobs.
+2. Poll new message windows with overlap against stored provider IDs. If overlap cannot be recovered within the page budget, report a gap and keep the previous state.
+3. Commit each completed conversation snapshot and its jobs in one SQLite transaction. Replayed messages do not create duplicate jobs. A changed source invalidates its previous draft.
+4. Rebuild context for each reasoning job. Persist the structured result and exact context fingerprint. Agent failures are retried with a bounded attempt count.
+5. Create a pending draft. Automatic approval additionally checks configured chat/sender scopes and the agent's human-review signal.
+6. Before dispatch, fetch current chat context and the original post again. Changed context, source text, expiry, or a changed approval digest prevents sending.
+7. Mark the draft `sending` durably before the remote API call. A confirmed result becomes `sent`; any ambiguous outcome becomes `uncertain`. A restart also converts leftover `sending` records to `uncertain`.
+
+There is no cross-system transaction with RingCentral. Without a provider-supported idempotency key, a crash after remote acceptance cannot guarantee exactly-once delivery. The worker deliberately holds that case for human reconciliation. It never guesses that a timeout means a message was not sent.
+
+One receiver/sender owns a state directory at a time. A process lock rejects a second receiver or dispatcher; local review commands use SQLite transactions. This is not a distributed queue or multi-host scheduler.
+
+## Question and context behavior
+
+Question detection is a transparent heuristic, including question punctuation, configured trigger text, and common English/Chinese question prefixes. It is not a guarantee of semantic question detection. Each detected question creates a durable watch, even while a draft is pending.
+
+The agent returns:
+
+- a short conversation summary;
+- a clearer statement of the question;
+- a proposed answer with uncertainty preserved;
+- message IDs supporting the answer;
+- a `needs_human` flag.
+
+A later message in the same conversation is a **candidate follow-up**, not proof that the question was answered. Watches stay open after a worker reply until explicitly closed or expired. Watches are re-read from SQLite each cycle, so cancellation and newly added watches take effect without restarting.
+
+Context is scoped to one provider, tenant alias, and conversation. Message/character limits prevent unbounded prompts. Summaries are generated from that selected context; they are not a separate durable long-term memory system in this version.
+
+## Extension path
+
+Add a communication adapter when introducing a provider. Add a transport receiver when introducing push delivery. Add an agent adapter when introducing another local agent or Codex app-server. Preserve the normalized message, structured draft, approval, and outbox contracts across all three changes.
+
+For production expansion, prioritize a dedicated review UI, authenticated reviewer identities, verified push ingress with replay recovery, encrypted state storage, retention/erasure tooling, and explicit provider capabilities for edits, attachments, threading, and idempotency. These are design directions rather than implemented claims.

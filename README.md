@@ -1,0 +1,82 @@
+# Codex Chat Worker
+
+A background worker that connects workplace chat with native agents, maintains conversation context, watches questions, and publishes replies through a configurable approval policy.
+
+The worker is the bridge. Communication adapters handle service protocols; agent adapters handle reasoning. The same workflow can support RingCentral, Feishu/Lark, DingTalk, WeCom, Slack, or Teams without putting service-specific behavior in the agent prompt.
+
+```mermaid
+flowchart LR
+    Chat[Workplace chat] --> Adapter[Communication adapter]
+    Adapter --> Inbox[Durable inbox]
+    Inbox --> Worker[Worker and question watcher]
+    Worker <--> Context[Conversation context]
+    Worker --> Agent[Native agent: Codex]
+    Agent --> Draft[Summary, clarified question, draft]
+    Draft --> Policy{Approval policy}
+    Policy -->|manual| Review[Local human review]
+    Policy -->|explicit scoped auto| Outbox[Durable outbox]
+    Review --> Outbox
+    Outbox --> Refresh[Refresh context and validate approval]
+    Refresh --> Adapter
+    Worker --> Hooks[Lifecycle hooks and audit events]
+```
+
+## Start with the design
+
+- [Architecture and boundaries](docs/architecture.md)
+- [End-to-end flows and state machines](docs/flows.md)
+- [Adapter contracts and communication protocols](docs/protocols.md)
+- [Approval, security, and privacy](docs/approval-security.md)
+- [RingCentral implementation and setup](docs/ringcentral.md)
+- [Development, verification, and limitations](docs/development.md)
+
+## What this first version implements
+
+| Capability | Status |
+| --- | --- |
+| Durable inbox, deduplication, context, question watches | Implemented with SQLite |
+| Context summary, clarified question, evidence IDs, answer draft | Native Codex adapter; deterministic offline demo |
+| Manual approval, draft-only mode, scoped automatic approval | Implemented; manual is the default |
+| Refresh before sending; stale approval invalidation | Implemented |
+| Delivery uncertainty after a crash or network failure | Held for reconciliation; never retried automatically |
+| Lifecycle hooks | Durable events plus an optional trusted local command |
+| RingCentral Team Messaging | REST polling and text posts |
+| RingCentral WebSocket/webhook, other chat services | Protocol designs; adapters are not implemented |
+| Codex app-server, persistent agent threads | Future adapter; this version uses isolated `codex exec` calls |
+
+This is an initial reference implementation for a single worker and one service account, with explicitly selected conversations. It does not claim production delivery guarantees or completed integrations for every provider.
+
+## Try it without credentials
+
+Python 3.11+ is required. There are no third-party runtime dependencies.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+chat-worker demo
+python3 -m unittest discover -s tests -v
+```
+
+The demo uses a temporary database, a mock agent, and an in-memory chat service. It shows a question, a summary and draft, manual approval, delivery, and a later watch candidate. It never contacts Codex or a communication service.
+
+## RingCentral example
+
+Follow [the setup guide](docs/ringcentral.md). The checked-in configuration contains environment variable names and synthetic identifiers only. Delivery is disabled in that example until you explicitly enable it.
+
+```bash
+chat-worker --config /path/to/local-config.toml doctor
+chat-worker --config /path/to/local-config.toml bootstrap
+chat-worker --config /path/to/local-config.toml run --once
+chat-worker --config /path/to/local-config.toml drafts
+chat-worker --config /path/to/local-config.toml show DRAFT_ID
+chat-worker --config /path/to/local-config.toml approve DRAFT_ID
+chat-worker --config /path/to/local-config.toml dispatch
+```
+
+`bootstrap` records recent history as context without answering historical questions. `run` receives new messages, maintains watches, prepares drafts, and dispatches eligible approved replies when delivery is enabled. Manual approval is performed through the local CLI. A normal chat message cannot approve a reply.
+
+## Repository hygiene
+
+Credentials are read from the process environment. OAuth tokens stay in memory. Runtime databases, local configuration, auth files, logs, and environment files are ignored. Examples contain no real people, conversations, credentials, or captured messages.
+
+Run `python3 tools/check_repository.py` before publishing changes. The scanner checks tracked content for common credential patterns and unsafe artifacts, and validates local documentation links. It is a preventive check, not a proof that arbitrary future content contains no secrets.
