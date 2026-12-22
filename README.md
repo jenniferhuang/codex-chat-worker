@@ -48,11 +48,12 @@ This is an initial reference implementation for a single worker and one service 
 
 ## Try it without credentials
 
-Python 3.11+ is required. There are no third-party runtime dependencies.
+Python 3.11+ on macOS or Linux is required. There are no third-party runtime dependencies.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -e .
+source .venv/bin/activate
+python -m pip install -e .
 chat-worker demo
 python3 -m unittest discover -s tests -v
 ```

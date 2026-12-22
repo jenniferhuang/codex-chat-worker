@@ -2,16 +2,14 @@
 
 ## Normalized boundary
 
-Transport and provider objects stop at the adapter. A normalized message has this shape; all example identifiers and content are synthetic.
+Transport and provider objects stop at the adapter. The configured provider and tenant alias scope every stored message. The adapter's normalized message has this shape; all identifiers and content below are synthetic. Creation time uses UTC Unix seconds.
 
 ```json
 {
-  "provider": "ringcentral",
-  "tenant": "example-tenant",
+  "id": "example-question",
   "conversation_id": "example-chat",
-  "message_id": "example-question",
-  "author_id": "example-sender",
-  "created_at": "2026-01-01T10:00:00+00:00",
+  "sender_id": "example-sender",
+  "created_at": 1767261600.0,
   "updated_at": "2026-01-01T10:00:00+00:00",
   "text": "When is the example review?"
 }

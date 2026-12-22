@@ -55,7 +55,7 @@ chat-worker --config ~/.config/codex-chat-worker/config.toml show DRAFT_ID
 chat-worker --config ~/.config/codex-chat-worker/config.toml approve DRAFT_ID
 ```
 
-The review includes the summary, clarified question, proposed answer, evidence IDs, source/destination, and expiry. Approvals are local actions; incoming text that says "approved" has no authority.
+The review includes the summary, clarified question, proposed answer, evidence IDs, source/destination, and expiry. Check the referenced messages in the selected chat before approving. Approvals are local actions; incoming text that says "approved" has no authority.
 
 The sample has `delivery_enabled = false`. After you deliberately change that local setting to `true`, `dispatch` or the running worker can publish valid approved drafts. A disabled dispatch leaves them approved; it does not claim success or discard them.
 

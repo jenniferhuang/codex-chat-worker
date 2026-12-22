@@ -1,0 +1,109 @@
+"""Trusted local configuration. Credentials are environment references only."""
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+import tomllib
+
+from .models import WorkerError
+
+
+@dataclass(frozen=True)
+class Config:
+    provider: str = "ringcentral"
+    tenant: str = "example"
+    own_user_id: str = "example-worker"
+    conversation_ids: tuple[str, ...] = ()
+    state_dir: Path = Path("~/.local/state/codex-chat-worker")
+    delivery_enabled: bool = False
+    poll_seconds: int = 60
+    page_size: int = 100
+    max_pages: int = 10
+    context_messages: int = 40
+    context_chars: int = 20000
+    watch_seconds: int = 86400
+    max_job_attempts: int = 3
+    trigger_text: str = "@worker"
+    mode: str = "manual"
+    ttl_seconds: int = 3600
+    auto_conversation_ids: tuple[str, ...] = ()
+    auto_sender_ids: tuple[str, ...] = ()
+    server: str = "https://platform.ringcentral.com"
+    client_id_env: str = "RC_CLIENT_ID"
+    client_secret_env: str = "RC_CLIENT_SECRET"
+    jwt_env: str = "RC_JWT"
+    codex_executable: str = "codex"
+    agent_timeout: int = 180
+    hook_command: tuple[str, ...] = ()
+    hook_timeout: int = 10
+
+    def validate(self):
+        if self.provider != "ringcentral" or self.mode not in {"draft", "manual", "auto"}:
+            raise WorkerError("unsupported_provider_or_mode")
+        if self.server not in {"https://platform.ringcentral.com", "https://platform.devtest.ringcentral.com"}:
+            raise WorkerError("untrusted_platform_origin")
+        ids = (self.tenant, self.own_user_id, *self.conversation_ids, *self.auto_conversation_ids, *self.auto_sender_ids)
+        if not self.conversation_ids or any(not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,200}", v) for v in ids):
+            raise WorkerError("invalid_identity_or_scope")
+        if len(set(self.conversation_ids)) != len(self.conversation_ids):
+            raise WorkerError("duplicate_conversation")
+        if self.mode == "auto" and (not self.auto_conversation_ids or not self.auto_sender_ids):
+            raise WorkerError("automatic_approval_requires_both_scopes")
+        if not set(self.auto_conversation_ids) <= set(self.conversation_ids):
+            raise WorkerError("automatic_scope_outside_configured_chats")
+        for key, lo, hi in (("poll_seconds", 1, 86400), ("page_size", 1, 250), ("max_pages", 1, 100),
+                            ("context_messages", 1, 200), ("context_chars", 1000, 100000),
+                            ("watch_seconds", 1, 2592000), ("max_job_attempts", 1, 10),
+                            ("ttl_seconds", 1, 86400), ("agent_timeout", 1, 1800), ("hook_timeout", 1, 60)):
+            value = getattr(self, key)
+            if type(value) is not int or not lo <= value <= hi:
+                raise WorkerError("invalid_numeric_configuration")
+        if type(self.delivery_enabled) is not bool:
+            raise WorkerError("invalid_delivery_flag")
+        for name in (self.client_id_env, self.client_secret_env, self.jwt_env):
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,100}", name):
+                raise WorkerError("invalid_environment_reference")
+        if not isinstance(self.trigger_text, str) or len(self.trigger_text) > 100:
+            raise WorkerError("invalid_question_trigger")
+        if not isinstance(self.codex_executable, str) or not self.codex_executable:
+            raise WorkerError("invalid_agent_executable")
+        if any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in self.hook_command):
+            raise WorkerError("invalid_hook_command")
+        return self
+
+
+def load_config(path):
+    try:
+        with Path(path).expanduser().open("rb") as handle:
+            data = tomllib.load(handle)
+        allowed = {"worker", "approval", "ringcentral", "agent", "hooks"}
+        if set(data) - allowed:
+            raise WorkerError("unknown_configuration_section")
+        mapping = {
+            "worker": {key: key for key in ("provider", "tenant", "own_user_id", "conversation_ids", "state_dir", "delivery_enabled", "poll_seconds", "page_size", "max_pages", "context_messages", "context_chars", "watch_seconds", "max_job_attempts", "trigger_text")},
+            "approval": {key: key for key in ("mode", "ttl_seconds", "auto_conversation_ids", "auto_sender_ids")},
+            "ringcentral": {key: key for key in ("server", "client_id_env", "client_secret_env", "jwt_env")},
+            "agent": {"executable": "codex_executable", "timeout_seconds": "agent_timeout"},
+            "hooks": {"command": "hook_command", "timeout_seconds": "hook_timeout"},
+        }
+        values = {}
+        for section, fields in mapping.items():
+            block = data.get(section, {})
+            if not isinstance(block, dict) or set(block) - set(fields):
+                raise WorkerError("unknown_configuration_key")
+            for name, value in block.items():
+                target = fields[name]
+                if target in {"conversation_ids", "auto_conversation_ids", "auto_sender_ids", "hook_command"}:
+                    if not isinstance(value, list):
+                        raise WorkerError("invalid_configuration_list")
+                    value = tuple(value)
+                values[target] = value
+        state = Path(values.get("state_dir", Config.state_dir)).expanduser()
+        if not state.is_absolute():
+            state = Path(path).expanduser().resolve().parent / state
+        values["state_dir"] = state
+        return Config(**values).validate()
+    except WorkerError:
+        raise
+    except (OSError, ValueError, TypeError):
+        raise WorkerError("configuration_unreadable_or_invalid") from None

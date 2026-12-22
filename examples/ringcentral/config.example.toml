@@ -1,0 +1,35 @@
+# Copy outside the repository. All identifiers below are synthetic.
+[worker]
+provider = "ringcentral"
+tenant = "example-workspace"
+own_user_id = "example-worker-person-id"
+conversation_ids = ["example-chat-id"]
+state_dir = "~/.local/state/codex-chat-worker/example"
+delivery_enabled = false
+poll_seconds = 60
+page_size = 100
+max_pages = 10
+context_messages = 40
+context_chars = 20000
+watch_seconds = 86400
+max_job_attempts = 3
+trigger_text = "@worker"
+
+[approval]
+mode = "manual"
+ttl_seconds = 3600
+auto_conversation_ids = []
+auto_sender_ids = []
+
+[ringcentral]
+server = "https://platform.ringcentral.com"
+# Credentials use the default RC_CLIENT_ID, RC_CLIENT_SECRET, RC_JWT names.
+
+[agent]
+executable = "codex"
+timeout_seconds = 180
+
+[hooks]
+# Trusted argv only, e.g. ["python3", "/absolute/path/to/metadata_hook.py"]
+command = []
+timeout_seconds = 10

@@ -1,0 +1,147 @@
+"""Local review CLI. Only run/dispatch own the receiver/sender process lock."""
+
+import argparse
+import getpass
+import json
+import os
+import sqlite3
+import sys
+import time
+
+from .agents import CodexAgent
+from .config import load_config
+from .demo import run_demo
+from .hooks import deliver_hooks
+from .models import WorkerError
+from .ringcentral import RingCentralAdapter, provider_id
+from .security import SecretGuard, process_lock
+from .store import Store
+from .worker import Worker
+
+
+def parser():
+    result = argparse.ArgumentParser(description="Native-agent workplace chat bridge")
+    result.add_argument("--config", help="Private operator-owned TOML configuration")
+    commands = result.add_subparsers(dest="command", required=True)
+    for name in ("demo", "doctor", "bootstrap", "drafts", "dispatch", "watches"):
+        commands.add_parser(name)
+    run = commands.add_parser("run")
+    run.add_argument("--once", action="store_true")
+    for name in ("show", "approve", "reject", "redraft", "close-watch"):
+        command = commands.add_parser(name)
+        command.add_argument("id")
+    events = commands.add_parser("events")
+    events.add_argument("--after", type=int, default=0)
+    events.add_argument("--limit", type=int, default=100)
+    resolve = commands.add_parser("resolve")
+    resolve.add_argument("id")
+    outcome = resolve.add_mutually_exclusive_group(required=True)
+    outcome.add_argument("--sent-message-id")
+    outcome.add_argument("--not-sent", action="store_true")
+    return result
+
+
+def display(value):
+    # JSON escapes terminal control characters in untrusted message text.
+    print(json.dumps(value, ensure_ascii=False, indent=2))
+
+
+def run_locked(args, cfg, worker, store):
+    with process_lock(cfg.state_dir):
+        store.recover_sends()
+        if args.command == "bootstrap":
+            worker.bootstrap()
+            deliver_hooks(cfg, store)
+            print("bootstrap_complete")
+        elif args.command == "dispatch":
+            worker.dispatch()
+            deliver_hooks(cfg, store)
+            print("dispatch_cycle_complete")
+        else:
+            failures = 0
+            while True:
+                try:
+                    worker.cycle()
+                    deliver_hooks(cfg, store)
+                    failures = 0
+                    if args.once:
+                        print("worker_cycle_complete")
+                        return
+                except WorkerError as error:
+                    if args.once:
+                        raise
+                    print(str(error), file=sys.stderr)
+                    failures = min(failures + 1, 5)
+                time.sleep(min(900, cfg.poll_seconds * (2 ** failures)))
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    if args.command == "demo":
+        run_demo()
+        return 0
+    if not args.config:
+        parser().error("--config is required for this command")
+    store = None
+    try:
+        cfg = load_config(args.config)
+        guard = SecretGuard(os.environ.get(name, "") for name in (cfg.client_id_env, cfg.client_secret_env, cfg.jwt_env))
+        chat = RingCentralAdapter(cfg, guard)
+        agent = CodexAgent(cfg.codex_executable, cfg.agent_timeout)
+        if args.command == "doctor":
+            chat.check_environment()
+            agent.check()
+            display({"configuration": "ok", "credential_environment": "present", "codex_flags": "compatible",
+                     "mode": cfg.mode, "delivery_enabled": cfg.delivery_enabled,
+                     "live_authentication": "not_checked"})
+            return 0
+        binding = {"provider": cfg.provider, "server": cfg.server, "tenant": cfg.tenant, "own_user_id": cfg.own_user_id}
+        store = Store(cfg.state_dir, binding)
+        worker = Worker(cfg, store, chat, agent, guard)
+        if args.command in {"bootstrap", "run", "dispatch"}:
+            run_locked(args, cfg, worker, store)
+        elif args.command == "drafts":
+            display(store.drafts())
+        elif args.command == "show":
+            display(store.draft(args.id))
+        elif args.command == "approve":
+            worker.approve(args.id, reviewer=getpass.getuser())
+            print("draft_approved")
+        elif args.command == "reject":
+            worker.reject(args.id)
+            print("draft_rejected")
+        elif args.command == "redraft":
+            worker.redraft(args.id)
+            print("fresh_reasoning_queued")
+        elif args.command == "resolve":
+            if args.sent_message_id:
+                provider_id(args.sent_message_id)
+            worker.resolve(args.id, args.sent_message_id)
+            print("uncertain_send_reconciled")
+        elif args.command == "watches":
+            with store.db:
+                worker.expire_watches()
+            display(store.watches())
+        elif args.command == "close-watch":
+            worker.close_watch(args.id)
+            print("watch_closed")
+        elif args.command == "events":
+            if args.after < 0 or not 1 <= args.limit <= 1000:
+                raise WorkerError("invalid_event_range")
+            display(store.events(args.after, args.limit))
+        return 0
+    except WorkerError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    except (OSError, sqlite3.Error):
+        print("local_io_or_database_error", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if store is not None:
+            store.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

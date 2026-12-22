@@ -15,6 +15,8 @@ Every dispatch checks:
 
 There is an unavoidable interval between the final provider read and the send. The initial RingCentral adapter does not have a conditional-send transaction that locks the conversation. Manual review and freshness checks reduce stale replies but cannot eliminate that race.
 
+A source revision with an active or confirmed-sent draft cannot silently create another reply. An unresolved send also holds further reasoning jobs for that source. Reconcile and review the existing draft before requesting another one; a held job is visible in the event stream.
+
 ## Secret handling
 
 - Only environment variable **names** are checked into configuration examples. Real credentials are supplied to the worker process by an operator or secret manager.

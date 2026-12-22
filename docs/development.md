@@ -11,7 +11,7 @@ tests/                      Offline state, policy, adapter, and CLI tests
 tools/check_repository.py   Credential/artifact scan and local-link check
 ```
 
-Use Python 3.11 or newer. Runtime code uses the standard library only.
+Use Python 3.11 or newer on macOS or Linux. Runtime code uses the standard library only; receiver/sender locking uses POSIX file locks.
 
 ```bash
 python3 -m pip install -e .
