@@ -24,7 +24,7 @@ queue_executable = "codex"
 # queue_home = "~/.codex"
 # workdir = "~"
 direct_mentions = false
-context_rounds = 2
+context_messages = 5
 context_max_pages = 3
 display_timezone = "UTC"
 # Optional private display-name overrides. Never commit real names or IDs.

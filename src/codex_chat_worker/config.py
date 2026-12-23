@@ -45,7 +45,7 @@ class Config:
     session_queue_home: Path | None = None
     session_workdir: Path | None = None
     session_direct_mentions: bool = False
-    session_context_rounds: int = 2
+    session_context_messages: int = 5
     session_context_max_pages: int = 3
     session_display_timezone: str = "UTC"
     session_person_names: dict[str, str] = field(default_factory=dict)
@@ -106,7 +106,7 @@ class Config:
                 or "\x00" in self.session_queue_executable
                 or type(self.session_direct_mentions) is not bool):
             raise WorkerError("invalid_session_configuration")
-        for key, lo, hi in (("session_context_rounds", 2, 5), ("session_context_max_pages", 1, 5)):
+        for key, lo, hi in (("session_context_messages", 1, 200), ("session_context_max_pages", 1, 5)):
             if type(getattr(self, key)) is not int or not lo <= getattr(self, key) <= hi:
                 raise WorkerError("invalid_session_context_limit")
         try:
@@ -141,8 +141,11 @@ def load_config(path):
             "hooks": {"command": "hook_command", "timeout_seconds": "hook_timeout"},
             "session": {name: "session_" + name for name in (
                 "thread_id", "queue_executable", "queue_home", "workdir", "direct_mentions",
-                "context_rounds", "context_max_pages", "display_timezone", "person_names", "conversation_names")},
+                "context_messages", "context_max_pages", "display_timezone", "person_names", "conversation_names")},
         }
+        # Accept older private profiles while switching their default to five
+        # individual messages. A round count cannot be converted to a post count.
+        mapping["session"]["context_rounds"] = None
         values = {}
         for section, fields in mapping.items():
             block = data.get(section, {})
@@ -150,6 +153,10 @@ def load_config(path):
                 raise WorkerError("unknown_configuration_key")
             for name, value in block.items():
                 target = fields[name]
+                if target is None:
+                    if type(value) is not int or not 2 <= value <= 5:
+                        raise WorkerError("invalid_session_context_limit")
+                    continue
                 if target in {"conversation_ids", "auto_conversation_ids", "auto_sender_ids", "hook_command"}:
                     if not isinstance(value, list):
                         raise WorkerError("invalid_configuration_list")

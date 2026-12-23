@@ -125,9 +125,14 @@ Other applications or profiles using the same provider quota are not coordinated
 by this local database and can still cause rate limits. No read is retried in a
 tight loop, and a REST cooldown does not close an already subscribed WebSocket.
 
-Context defaults to two rounds and accepts 2–5. A round is an own-speaker turn
-followed by a peer turn, grouping consecutive messages on each side and retaining
-a trailing own turn. Thread context reads the dedicated
+Context returns the latest five individual messages preceding the trigger by
+default, ordered from oldest to newest. Set `session.context_messages` to change
+this limit (1–200), subject to the worker-wide message and character budgets.
+Consecutive posts by the same person and posts by different group members each
+count separately. Legacy `session.context_rounds` values of 2–5 are accepted for
+profile compatibility and ignored. Profiles using only that legacy key receive
+the new five-message default. Replace it with `context_messages = 5` when upgrading.
+Thread context reads the dedicated
 `GET /team-messaging/v1/chats/{chatId}/threads/{threadId}/posts` endpoint. The
 parent post has a separate ID, supplied by `parentPostId`, and is read separately
 after exhausting reply pages; it is never joined across an unknown page gap.
@@ -135,10 +140,13 @@ This avoids treating the thread ID as a post ID or expecting replies from the
 ordinary chat-post list. Group context stays in the triggering thread; top-level events
 use top-level history. Direct chats use surrounding messages. Context excludes
 the trigger and later timestamps, deduplicates, and respects message/character
-limits plus 1–5 history pages (default three). A partial left boundary is not counted
-as a complete round. A short thread can correctly return zero complete rounds
-and still include its parent post. The result reports actual rounds, limitations, name lookup
-failures, and configured IANA timezone.
+limits plus 1–5 history pages (default three). Fetching stops once enough eligible
+messages have been collected. A short history returns its actual available count.
+Page limits and read failures retain available messages and report the limitation.
+The result reports `requested_messages`, `returned_messages`, `time_range` (local
+start/end, or null for empty history), `timezone_label`, limitations, name lookup
+failures, and the configured IANA timezone. Counts and time ranges are computed
+after deduplication, scope filtering, and final character-budget trimming.
 
 The status-only command exposes no message body and performs no service reads.
 The context command resolves Glip Person and Team mention markup in the source,
@@ -159,10 +167,18 @@ readable Person/Team ID fallbacks. Malformed mention markup is neutralized and
 reported without using it as an API path. Provider-returned IDs must match the
 requested IDs. Name-cache records are private local state and belong outside Git.
 
+The backend builds `context_summary` and the complete `context_markdown` details
+section deterministically. Its heading includes the actual message count, chat
+name, first/last local timestamps, and UTC offset, for example
+`最近 5 条消息 · Example Group · 2026/01/01 10:00:00 – 2026/01/01 10:04:00（UTC+8）`.
+Each quoted message includes its resolved sender and local timestamp. Empty
+history explicitly reports zero messages without a fabricated date range.
 The session instruction requests **原文**, speaker/local time, a blockquote, chat
-hyperlink, source/event IDs, a collapsed `<details>` context section, and
-**待用户确认**. Actual folding depends on the client renderer. It omits routine
-acknowledgement footers and generic missing-context boilerplate.
+hyperlink, source/event IDs, the backend-rendered `context_markdown` copied
+verbatim, and **待用户确认**. Filtering, counting, date formatting, and context
+presentation use backend code without model calls. Actual folding depends on the
+client renderer. The instruction omits routine acknowledgement footers and generic
+missing-context boilerplate.
 
 Queue acceptance is not proof of a generated draft. `pending`, `queued`,
 `uncertain`, and `drafted` remain distinct. A queue timeout retains the event;

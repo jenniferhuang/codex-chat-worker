@@ -69,9 +69,9 @@ def draft_instruction(command, event_id):
         "in this Codex session only. Never send, react, edit, or acknowledge anything on the communication service. "
         "Show **原文**, sender: NAME  (YYYY/MM/DD HH:mm:ss), and a Markdown blockquote of the source. "
         "Use the backend-rendered text and names as returned. Retain the chat hyperlink, message ID, and event ID. "
-        "Display the returned context inside a collapsed "
-        "<details><summary>最近 N 轮对话（TIMEZONE）</summary> section, with actual round count, sender, local time, "
-        "and quotations. Follow it with **待用户确认** and the draft. Never invent missing rounds, names, or facts. "
+        "Display the returned context_markdown verbatim. The backend supplies the collapsed details section, "
+        "chat name, actual message count, time range, timezone, senders, and quotations. "
+        "Follow it with **待用户确认** and the draft. Never invent missing messages, names, or facts. "
         "Report material retrieval failures. Omit generic missing-context boilerplate and routine local-ack footers. "
         f"After displaying the draft, run {base} session-ack {event_id}. This changes local state only."
     )

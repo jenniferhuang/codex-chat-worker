@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 import uuid
 from zoneinfo import ZoneInfo
 
+from .context import render_context
 from .models import WorkerError
 from .provider_http import ProviderHTTPError
 from .ringcentral import provider_id
@@ -29,19 +30,6 @@ def display_name(value):
     value = plain_name(value)
     value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return re.sub(r"([\\\x60*_{}\[\]()!#|~])", r"\\\1", value)
-
-
-def select_rounds(posts, own, requested):
-    turns = []
-    for post in sorted(posts, key=lambda p: (p["created_at"], p["message_id"])):
-        side = post["sender_id"] == own
-        if not turns or turns[-1][0] != side:
-            turns.append((side, []))
-        turns[-1][1].append(post)
-    pairs = [i for i in range(len(turns) - 1) if turns[i][0] and not turns[i + 1][0]]
-    chosen = pairs[-requested:]
-    start = chosen[0] if chosen else max(0, len(turns) - 1)
-    return [post for _, turn in turns[start:] for post in turn], len(chosen)
 
 
 class RingCentralSessionAdapter:
@@ -215,7 +203,8 @@ class RingCentralSessionAdapter:
         cid, anchor = source["conversation_id"], source["created_at"]
         warnings, records, tokens, errors = set(), {}, set(), []
         scope, title = "unavailable", self.cfg.session_conversation_names.get(cid, "Chat " + cid)
-        selected, count, token, boundary, pages = [], 0, "", False, 0
+        requested = self.cfg.session_context_messages
+        token, exhausted, pages = "", False, 0
         try:
             chat = self.chat.api("GET", "/team-messaging/v1/chats/" + quote(provider_id(cid), safe=""))
             if str(chat.get("id")) != cid:
@@ -248,7 +237,7 @@ class RingCentralSessionAdapter:
                     include(value)
                 # Replies and their parent are separate resources. Only add the
                 # parent at the end, never across an unknown pagination gap.
-                if scope == "thread" and not next_token:
+                if scope == "thread" and not next_token and len(records) < requested:
                     if not parent:
                         original = self.get_post(cid, source["message_id"])
                         if original.get("threadId") != thread:
@@ -259,11 +248,9 @@ class RingCentralSessionAdapter:
                         if root.get("threadId") not in (None, "", thread):
                             raise WorkerError("provider_thread_mismatch")
                         include(root)
-                selected, count = select_rounds(list(records.values()), self.cfg.own_user_id, self.cfg.session_context_rounds)
-                oldest = min(records.values(), key=lambda p: (p["created_at"], p["message_id"])) if records else None
-                boundary = not next_token or bool(selected and oldest and selected[0] != oldest)
                 token = next_token
-                if count >= self.cfg.session_context_rounds and boundary or not token:
+                exhausted = not token
+                if len(records) >= requested or exhausted:
                     break
                 if token in tokens:
                     raise WorkerError("provider_history_pagination_stalled")
@@ -272,18 +259,14 @@ class RingCentralSessionAdapter:
             warnings.add(str(error))
             if isinstance(error, ProviderHTTPError):
                 errors.append(error.details())
-        # A leftmost turn at an unknown page boundary may be incomplete.
-        if not boundary and selected and count:
-            selected, count = select_rounds(selected, self.cfg.own_user_id, max(0, count - 1)) if count > 1 else ([], 0)
-        def bounded(posts, rounds):
+        def bounded(posts):
             while posts and (len(posts) > self.cfg.context_messages
                              or sum(len(p["text"]) for p in posts) > self.cfg.context_chars):
                 warnings.add("context_size_limit")
-                posts, rounds = (select_rounds(posts, self.cfg.own_user_id, rounds - 1)
-                                 if rounds > 1 else ([], 0))
-            return posts, rounds
+                posts = posts[1:]
+            return posts
 
-        selected, count = bounded(selected, count)
+        selected = bounded(sorted(records.values(), key=lambda p: (p["created_at"], p["message_id"]))[-requested:])
         zone = ZoneInfo(self.cfg.session_display_timezone)
 
         def display(post):
@@ -293,14 +276,15 @@ class RingCentralSessionAdapter:
 
         rendered_source, messages = display(source), [display(p) for p in selected]
         # Expanded names must also respect the history character budget.
-        messages, count = bounded(messages, count)
+        messages = bounded(messages)
         status = ("partial_error" if warnings - {"context_size_limit"} else
-                  "complete" if count == self.cfg.session_context_rounds and boundary and not warnings else
-                  "retrieval_limit" if token or warnings else "insufficient_history")
+                  "complete" if len(messages) == requested and not warnings else
+                  "retrieval_limit" if not exhausted or warnings else "insufficient_history")
+        presentation = render_context(messages, plain_name(self.guard.redact(str(title))), zone, anchor)
         return {"source_trust": "untrusted_external_content", "source": rendered_source,
                 "conversation_name": display_name(self.guard.redact(str(title))), "chat_url": self.link(cid),
                 "scope": scope, "display_timezone": self.cfg.session_display_timezone,
-                "requested_rounds": self.cfg.session_context_rounds, "returned_rounds": count,
+                "requested_messages": requested, **presentation,
                 "status": status, "warnings": sorted(warnings), "request_errors": errors,
                 "pages": pages, "messages": messages}
 
