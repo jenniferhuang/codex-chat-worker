@@ -32,7 +32,7 @@ A push receiver must verify its provider-specific origin, enqueue durably before
 
 Repository tests establish offline functional behavior, not live account compatibility. Live RingCentral read and send interoperability still requires operator-supplied credentials, app permissions, and a deliberately selected test conversation. Native Codex model execution similarly requires an authenticated compatible runtime. No such credentials or captured responses belong in fixtures.
 
-Current reference material is linked in [protocols](protocols.md) and [RingCentral setup](ringcentral.md). The installed Codex help was inspected for the flags used by this implementation. Context7 was unavailable during initialization, so official product documentation and local CLI capability checks were used instead.
+Current reference material is linked in [protocols](protocols.md) and [RingCentral setup](ringcentral.md). Run doctor against the installed agent executable before enabling a receiver; it checks required CLI flags but does not establish live account interoperability.
 
 ## Known limits
 

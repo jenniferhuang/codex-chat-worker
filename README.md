@@ -2,7 +2,7 @@
 
 A background worker that connects workplace chat with native agents, maintains conversation context, watches questions, and publishes replies through a configurable approval policy.
 
-The worker is the bridge. Communication adapters handle service protocols; agent adapters handle reasoning. The same workflow can support RingCentral, Feishu/Lark, DingTalk, WeCom, Slack, or Teams without putting service-specific behavior in the agent prompt.
+The worker is a general bridge between agents and workplace communication services. Communication adapters handle service protocols; agent adapters handle reasoning. RingCentral is the implemented reference communication adapter, and Codex is the implemented native-agent adapter. Integrating another service or agent requires implementing and registering its adapter; see the [adapter contracts](docs/protocols.md) and [extension guide](docs/development.md#implement-another-provider).
 
 ```mermaid
 flowchart LR
@@ -10,7 +10,7 @@ flowchart LR
     Adapter --> Inbox[Durable inbox]
     Inbox --> Worker[Worker and question watcher]
     Worker <--> Context[Conversation context]
-    Worker --> Agent[Native agent: Codex]
+    Worker --> Agent[Agent adapter: Codex reference implementation]
     Agent --> Draft[Summary, clarified question, draft]
     Draft --> Policy{Approval policy}
     Policy -->|manual| Review[Local human review]
@@ -29,10 +29,9 @@ flowchart LR
 - [Approval, security, and privacy](docs/approval-security.md)
 - [RingCentral implementation and setup](docs/ringcentral.md)
 - [Install a versioned release](docs/install.md)
-- [Align an existing SideChat setup](docs/setup-alignment.md)
 - [Development, verification, and limitations](docs/development.md)
 
-## What this first version implements
+## Implemented capabilities and extension points
 
 | Capability | Status |
 | --- | --- |
@@ -50,7 +49,7 @@ This is an initial reference implementation for a single worker and one service 
 
 ## Releases and installation
 
-[v0.1.0 preview](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.0) provides a Python wheel, source archive, and checksums. Follow the [installation guide](docs/install.md) to install it in a private virtual environment. The package is not published to PyPI. Live account interoperability remains unverified for this preview.
+[v0.1.1 preview](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.1) provides a Python wheel, source archive, and checksums. Follow the [installation guide](docs/install.md) to install it in a private virtual environment. The package is not published to PyPI. Live account interoperability remains unverified for this preview.
 
 ## Try it without credentials
 

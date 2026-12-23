@@ -1,38 +1,74 @@
 # Install a release
 
-The v0.1.0 preview supports Python 3.11+ on macOS and Linux. GitHub Releases provides a wheel, a source distribution, and SHA256SUMS. This project is not published to PyPI.
+The v0.1.1 preview supports Python 3.11+ on macOS and Linux. GitHub Releases provides a wheel, a source distribution, and SHA256SUMS. This project is not published to PyPI.
 
 ## Install the wheel
 
-Download the wheel and SHA256SUMS from the [v0.1.0 release](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.0). To verify the complete checksum file, download the source distribution into the same directory as well.
+Download all three files from the [v0.1.1 release](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.1) into the same directory, then verify and install:
 
 ~~~bash
 shasum -a 256 -c SHA256SUMS
 python3 -m venv ~/.local/share/codex-chat-worker/venv
-~/.local/share/codex-chat-worker/venv/bin/python -m pip install ./codex_chat_worker-0.1.0-py3-none-any.whl
+~/.local/share/codex-chat-worker/venv/bin/python -m pip install ./codex_chat_worker-0.1.1-py3-none-any.whl
 ~/.local/share/codex-chat-worker/venv/bin/chat-worker demo
+~/.local/share/codex-chat-worker/venv/bin/python -c 'from importlib.metadata import version; print(version("codex-chat-worker"))'
 ~~~
 
-The demo is offline. No messaging credentials or model account are needed. The package has no third-party runtime dependencies. Codex is a separate executable required for live drafting.
+The final command should print 0.1.1. The demo is offline. No messaging credentials or model account are needed. The package has no third-party runtime dependencies. Codex is a separate executable required for live drafting.
 
-## Install from the versioned source
+Extract the source archive for configuration examples and the full guide:
 
 ~~~bash
-git clone --branch v0.1.0 https://github.com/jenniferhuang/codex-chat-worker.git
+tar -xzf codex_chat_worker-0.1.1.tar.gz
+cd codex_chat_worker-0.1.1
+~~~
+
+Continue with [RingCentral setup](ringcentral.md) from the extracted directory so the examples are available.
+
+## Install from versioned source
+
+~~~bash
+git clone --branch v0.1.1 https://github.com/jenniferhuang/codex-chat-worker.git
 cd codex-chat-worker
 python3 -m venv .venv
 .venv/bin/python -m pip install .
 .venv/bin/chat-worker demo
 ~~~
 
-Use an editable install only for development. To upgrade a wheel installation, review the release notes, stop its receiver, install the new wheel with pip's --upgrade option, then run doctor before restarting. Preserve the private configuration and state directory. Downgrades and database migrations are not guaranteed by this preview.
+Use an editable install only for development. Follow [the reference adapter guide](ringcentral.md) to configure an account. Keep configuration and state outside the checkout. The example uses manual approval with delivery disabled. A draft-only deployment should also set the approval mode to draft.
 
-## Configure your own account
+## Source, installation, configuration, and state
 
-Follow [RingCentral setup](ringcentral.md). Keep configuration and state outside the checkout. The example uses manual approval with delivery disabled. A draft-only deployment should also set the approval mode to draft.
+| Location | Purpose | Version control |
+| --- | --- | --- |
+| Git checkout | Authoritative source, tests, documentation, and synthetic examples | Commit reviewed changes and identify a release by tag and commit |
+| ~/.local/share/codex-chat-worker/venv | Installed application code and Python environment | Recreate from the release wheel; do not commit the environment |
+| ~/.config/codex-chat-worker/config.toml | Private account identity, selected conversations, and credential references | Keep outside the checkout; never commit real settings |
+| Configured state_dir | SQLite messages, drafts, approvals, watches, and delivery state | Private runtime data; never commit |
 
-Already using a local messaging skill or a persistent Codex worker session? Read [setup alignment](setup-alignment.md) before starting another receiver. Installing this package does not install a Codex skill, register a session, or create a background service.
+Installed Python code is expected in the virtual environment. It is a deployment of this project's source, not built-in Codex functionality. The release wheel is the installation artifact.
+
+A Git pull updates the checkout; it does not upgrade an installed wheel or a separately copied script directory. A wheel upgrade updates that installation; it does not update the checkout. There is no automatic synchronization. Do not edit installed copies to make source changes.
+
+A filesystem symlink points two paths at the same files; a web hyperlink does not. A symlink to a source checkout exposes the deployment to every checkout edit and still follows the operating system's access controls on the real target. Already-running Python processes may retain imported code until restarted. Prefer deploying a reviewed release and restarting deliberately.
+
+## Upgrade and supervise a worker
+
+1. Select a released tag and review its notes. Download and verify the wheel, source archive, and checksums.
+2. Stop the receiver through its service manager. Preserve its private configuration and state directory.
+3. Install the selected wheel with the deployment environment's Python and pip --upgrade.
+4. Check the installed package version with the command above. Record the tag and source commit in the operator's deployment record.
+5. Run doctor using that environment's chat-worker and the private profile. It checks local configuration and agent capabilities, not live authentication.
+6. Restart the service, inspect its status and stderr, and verify a new incoming message and draft in a dedicated conversation.
+
+An external supervisor such as launchd must invoke the chosen environment's executable with an absolute path and supply private settings and credentials. The package does not install a launch agent, register a Codex desktop session, or migrate another receiver's database.
+
+Use one receiver per state directory and avoid overlapping receivers for the same scope. Before replacing another implementation, verify the required receive transport, mention coverage, draft triggers, review path, and agent-session behavior. This preview implements selected-chat REST polling and isolated agent calls; account-wide mention discovery and existing desktop-session routing are not implemented.
+
+Downgrades and database migrations are not guaranteed by this preview.
 
 ## How releases are published
 
-The prerelease workflow runs tests, scans tracked files, builds both distributions, smoke-tests the installed wheel, and publishes the artifacts and checksums. A tag must match the package version and have a corresponding document under docs/releases/. All releases from this workflow are marked prereleases. No PyPI token or messaging credential is needed by CI.
+The prerelease workflow runs tests, scans tracked files, builds both distributions, smoke-tests the installed wheel, and publishes artifacts and checksums. A tag must match the package version and have corresponding notes under docs/releases/. Releases are marked prereleases. No PyPI token or messaging credential is needed by CI.
+
+The v0.1.1 publication retires the superseded v0.1.0 GitHub release and tag after the replacement is published.
