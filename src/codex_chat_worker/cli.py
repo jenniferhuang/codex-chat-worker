@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 import time
+from pathlib import Path
 
 from .agents import CodexAgent
 from .config import load_config
@@ -25,6 +26,11 @@ def parser():
     commands = result.add_subparsers(dest="command", required=True)
     for name in ("demo", "doctor", "agent-info", "bootstrap", "drafts", "dispatch", "watches"):
         commands.add_parser(name)
+    for name in ("session-run", "session-status", "session-inbox", "session-doctor"):
+        commands.add_parser(name)
+    for name in ("session-show", "session-context", "session-ack"):
+        command = commands.add_parser(name)
+        command.add_argument("id")
     run = commands.add_parser("run")
     run.add_argument("--once", action="store_true")
     for name in ("show", "approve", "reject", "redraft", "close-watch"):
@@ -93,6 +99,39 @@ def main(argv=None):
         chat = RingCentralAdapter(cfg, guard)
         # Register file-backed secret values before any local review/output check.
         credentials = chat.check_environment() if cfg.credentials_file is not None else None
+        if args.command.startswith("session-"):
+            from .ringcentral_session import RingCentralSessionAdapter
+            from .session import SessionInbox, check_queue, run_session
+            if not cfg.session_thread_id:
+                raise WorkerError("session_requires_draft_only")
+            if args.command in {"session-run", "session-doctor"}:
+                chat.check_environment()
+                report = check_queue(cfg)
+                if args.command == "session-doctor":
+                    display(report)
+                    return 0
+            binding = {"provider": cfg.provider, "server": cfg.server, "tenant": cfg.tenant, "own_user_id": cfg.own_user_id}
+            store = Store(cfg.state_dir, binding)
+            command = (sys.executable, "-m", "codex_chat_worker", "--config", str(Path(args.config).expanduser().resolve()))
+            inbox = SessionInbox(cfg, store, guard, command)
+            adapter = RingCentralSessionAdapter(chat)
+            if args.command == "session-run":
+                run_session(inbox, adapter)
+            elif args.command == "session-status":
+                display(inbox.status())
+            elif args.command == "session-show":
+                display(inbox.show(args.id))
+            elif args.command == "session-context":
+                if adapter.identity() != cfg.own_user_id:
+                    raise WorkerError("provider_identity_mismatch")
+                value = adapter.context(inbox.show(args.id)["source"])
+                display({"event_id": args.id, **value})
+            elif args.command == "session-ack":
+                display(inbox.ack(args.id))
+            elif args.command == "session-inbox":
+                display([dict(row) for row in store.db.execute(
+                    "SELECT id,status,attempts,queue_status,resume_status FROM session_inbox WHERE status!='drafted' ORDER BY rowid")])
+            return 0
         if args.command == "doctor":
             credentials = credentials or chat.check_environment()
             codex = agent.check()

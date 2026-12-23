@@ -1,0 +1,32 @@
+# Synthetic identifiers only. Copy to a private location outside the checkout.
+[worker]
+provider = "ringcentral"
+tenant = "example-workspace"
+own_user_id = "example-worker-person-id"
+conversation_ids = ["example-chat-id"]
+state_dir = "~/.local/state/codex-chat-worker/example-session"
+delivery_enabled = false
+context_messages = 100
+context_chars = 20000
+
+[approval]
+mode = "draft"
+
+[ringcentral]
+server = "https://platform.ringcentral.com"
+# Supply RC_CLIENT_ID, RC_CLIENT_SECRET and RC_JWT privately, or reference an
+# existing private credential file as described in docs/install.md.
+
+[session]
+thread_id = "00000000-0000-4000-8000-000000000001"
+queue_executable = "codex"
+# Optional absolute private paths, resolved relative to this config if needed:
+# queue_home = "~/.codex"
+# workdir = "~"
+direct_mentions = false
+context_rounds = 2
+context_max_pages = 3
+display_timezone = "UTC"
+# Optional private display-name overrides. Never commit real names or IDs.
+person_names = {}
+conversation_names = {}

@@ -1,9 +1,10 @@
 """Trusted local configuration with references to private credentials."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import tomllib
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .models import WorkerError
 
@@ -39,6 +40,16 @@ class Config:
     agent_timeout: int = 180
     hook_command: tuple[str, ...] = ()
     hook_timeout: int = 10
+    session_thread_id: str = ""
+    session_queue_executable: str = "codex"
+    session_queue_home: Path | None = None
+    session_workdir: Path | None = None
+    session_direct_mentions: bool = False
+    session_context_rounds: int = 2
+    session_context_max_pages: int = 3
+    session_display_timezone: str = "UTC"
+    session_person_names: dict[str, str] = field(default_factory=dict)
+    session_conversation_names: dict[str, str] = field(default_factory=dict)
 
     def validate(self):
         if self.provider != "ringcentral" or self.mode not in {"draft", "manual", "auto"}:
@@ -83,6 +94,34 @@ class Config:
             raise WorkerError("invalid_agent_expected_version")
         if any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in self.hook_command):
             raise WorkerError("invalid_hook_command")
+        if not isinstance(self.session_thread_id, str):
+            raise WorkerError("invalid_session_thread")
+        if self.session_thread_id:
+            if not re.fullmatch(
+                    r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", self.session_thread_id):
+                raise WorkerError("invalid_session_thread")
+            if self.mode != "draft" or self.delivery_enabled:
+                raise WorkerError("session_requires_draft_only")
+        if (not isinstance(self.session_queue_executable, str) or not self.session_queue_executable.strip()
+                or "\x00" in self.session_queue_executable
+                or type(self.session_direct_mentions) is not bool):
+            raise WorkerError("invalid_session_configuration")
+        for key, lo, hi in (("session_context_rounds", 2, 5), ("session_context_max_pages", 1, 5)):
+            if type(getattr(self, key)) is not int or not lo <= getattr(self, key) <= hi:
+                raise WorkerError("invalid_session_context_limit")
+        try:
+            ZoneInfo(self.session_display_timezone)
+        except (ZoneInfoNotFoundError, ValueError, TypeError):
+            raise WorkerError("invalid_session_timezone") from None
+        for value in (self.session_queue_home, self.session_workdir):
+            if value is not None and (not isinstance(value, Path) or not value.is_absolute()):
+                raise WorkerError("invalid_session_path")
+        for mapping in (self.session_person_names, self.session_conversation_names):
+            if not isinstance(mapping, dict) or any(
+                    not isinstance(k, str) or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,200}", k)
+                    or not isinstance(v, str) or len(v) > 200 or any(ord(c) < 32 for c in v)
+                    for k, v in mapping.items()):
+                raise WorkerError("invalid_session_name_map")
         return self
 
 
@@ -90,7 +129,7 @@ def load_config(path):
     try:
         with Path(path).expanduser().open("rb") as handle:
             data = tomllib.load(handle)
-        allowed = {"worker", "approval", "ringcentral", "agent", "hooks"}
+        allowed = {"worker", "approval", "ringcentral", "agent", "hooks", "session"}
         if set(data) - allowed:
             raise WorkerError("unknown_configuration_section")
         mapping = {
@@ -100,6 +139,9 @@ def load_config(path):
             "agent": {"executable": "codex_executable", "expected_version": "codex_expected_version",
                       "timeout_seconds": "agent_timeout"},
             "hooks": {"command": "hook_command", "timeout_seconds": "hook_timeout"},
+            "session": {name: "session_" + name for name in (
+                "thread_id", "queue_executable", "queue_home", "workdir", "direct_mentions",
+                "context_rounds", "context_max_pages", "display_timezone", "person_names", "conversation_names")},
         }
         values = {}
         for section, fields in mapping.items():
@@ -122,6 +164,12 @@ def load_config(path):
             if not source.is_absolute():
                 source = Path(path).expanduser().resolve().parent / source
             values["credentials_file"] = source
+        for key in ("session_queue_home", "session_workdir"):
+            if key in values:
+                location = Path(values[key]).expanduser()
+                if not location.is_absolute():
+                    location = Path(path).expanduser().resolve().parent / location
+                values[key] = location
         return Config(**values).validate()
     except WorkerError:
         raise

@@ -4,11 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codex-chat-worker"
-version = "0.1.1"
+version = "0.1.2.dev0"
 description = "A native-agent bridge for workplace chat with durable watches and reviewed replies"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
+
+[project.optional-dependencies]
+session = ["websocket-client==1.9.2"]
 
 [project.scripts]
 chat-worker = "codex_chat_worker.cli:main"

@@ -11,7 +11,7 @@ The **bridge** is the boundary between communication services and agents. A prox
 | Component | Responsibility |
 | --- | --- |
 | Communication adapter | Authenticate, normalize messages, retrieve context, refresh a source message, send approved text |
-| Transport | REST polling in v0.1; WebSocket, Stream, and verified webhooks in future adapters |
+| Transport | REST polling; optional session receiver with RingCentral WebSocket and REST recovery; other transports planned |
 | Durable inbox | Deduplicate provider messages and retain bounded, sanitized conversation history |
 | Worker | Ingest, schedule reasoning, update watches, and drive the outbox |
 | Question watcher | Track open questions, expiry, and later candidate messages |
@@ -55,6 +55,12 @@ For Codex, the first adapter uses `codex exec` with a read-only sandbox, no inte
 A sandbox is one defense. Use a dedicated OS account or container with appropriately limited filesystem access for sensitive deployments. Ignoring user configuration prevents this invocation from inheriting unrelated user-configured integrations; operators must still review the installed Codex runtime and its execution environment.
 
 ## Processing and consistency
+
+The optional [existing-session receiver](desktop-session.md) uses a separate
+draft-only inbox and queues trusted local event notices. The session reads source
+and context locally and acknowledges only after showing a draft. Its queue states
+are separate from publication approval. The numbered steps below describe the
+default isolated-agent and approval/outbox workflow.
 
 1. Bootstrap only explicitly configured conversations. Existing messages become context, with no historical reply jobs.
 2. Poll new message windows with overlap against stored provider IDs. If overlap cannot be recovered within the page budget, report a gap and keep the previous state.

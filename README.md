@@ -30,6 +30,7 @@ flowchart LR
 - [RingCentral implementation and setup](docs/ringcentral.md)
 - [Install a versioned release](docs/install.md)
 - [Select, inspect, and upgrade the Codex CLI](docs/codex-runtime.md)
+- [Drafts in an existing local Codex session](docs/desktop-session.md)
 - [Development, verification, and limitations](docs/development.md)
 
 ## Implemented capabilities and extension points
@@ -42,9 +43,11 @@ flowchart LR
 | Refresh before sending; stale approval invalidation | Implemented |
 | Delivery uncertainty after a crash or network failure | Held for reconciliation; never retried automatically |
 | Lifecycle hooks | Durable events plus an optional trusted local command |
-| RingCentral Team Messaging | REST polling and text posts |
-| RingCentral WebSocket/webhook, other chat services | Protocol designs; adapters are not implemented |
-| Codex app-server, persistent agent threads | Future adapter; this version uses isolated `codex exec` calls |
+| RingCentral Team Messaging | REST polling and approved text posts; optional draft-only session receiver |
+| RingCentral WebSocket | Optional session mode with private inbox, reconnect/replay, mentions, and bounded rounds |
+| Public webhooks and other chat services | Protocol designs; adapters are not implemented |
+| Existing local Codex session | Optional queue notice plus local inbox/context/ack commands; compatible CLI required |
+| Codex app-server | Future adapter; default reasoning uses isolated `codex exec` calls |
 
 This is an initial reference implementation for a single worker and one service account, with explicitly selected conversations. It does not claim production delivery guarantees or completed integrations for every provider.
 
@@ -64,7 +67,7 @@ expected_version = "0.180.0" # Optional exact pin; omit or use "" for capability
 
 ## Try it without credentials
 
-Python 3.11+ on macOS or Linux is required. There are no third-party runtime dependencies.
+Python 3.11+ on macOS or Linux is required. The default polling mode has no third-party runtime dependencies. The optional session mode installs the pinned WebSocket dependency with `pip install '.[session]'`; it is pending release.
 
 ```bash
 python3 -m venv .venv

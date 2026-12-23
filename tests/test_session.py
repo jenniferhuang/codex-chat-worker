@@ -1,0 +1,336 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import support  # noqa: F401
+from codex_chat_worker.config import Config, load_config
+from codex_chat_worker.cli import main
+from codex_chat_worker.models import WorkerError
+from codex_chat_worker.ringcentral import RingCentralAdapter
+from codex_chat_worker.ringcentral_session import RingCentralSessionAdapter
+from codex_chat_worker.security import SecretGuard
+from codex_chat_worker.session import SessionInbox, check_queue
+from codex_chat_worker.store import Store
+
+
+THREAD = "00000000-0000-4000-8000-000000000001"
+
+
+def post(pid="source", sender="peer", created=200, cid="chat", **extra):
+    return dict(id=pid, chatId=cid, creatorId=sender, text="Example message",
+                creationTime=datetime.fromtimestamp(created, timezone.utc).isoformat(), **extra)
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.now = 100.0
+        self.cfg = Config(own_user_id="own", conversation_ids=("chat",), state_dir=self.root / "state",
+                          mode="draft", session_thread_id=THREAD)
+        self.guard = SecretGuard(["synthetic-private-value"])
+        self.store = Store(self.cfg.state_dir)
+        self.addCleanup(self.store.close)
+        self.command = ("example-python", "-m", "codex_chat_worker", "--config", "example-private.toml")
+        self.inbox = SessionInbox(self.cfg, self.store, self.guard, self.command, clock=lambda: self.now)
+        self.adapter = RingCentralSessionAdapter(RingCentralAdapter(self.cfg, self.guard))
+
+    def accept(self, raw=None):
+        return self.inbox.accept(self.adapter.normalize(raw or post()))
+
+    def eid(self):
+        return self.store.db.execute("SELECT id FROM session_inbox").fetchone()[0]
+
+    def test_scope_mentions_own_edits_and_activation(self):
+        for raw in (post(cid="outside"), post(sender="own"), post(created=100), post(eventType="PostChanged")):
+            self.assertFalse(self.accept(raw))
+        cfg = replace(self.cfg, session_direct_mentions=True)
+        self.inbox.cfg = cfg
+        self.assertTrue(self.accept(post(cid="outside", mentions=[{"id": "own", "type": "Person"}])))
+        self.assertFalse(self.accept(post(pid="team", cid="outside", mentions=[{"id": "own", "type": "Team"}])))
+        self.assertTrue(self.accept(dict(post(pid="markup", cid="outside"), text="![:Person](own)")))
+        self.assertTrue(self.accept())
+
+    def test_redaction_dedup_restart_and_local_ack(self):
+        self.assertTrue(self.accept(dict(post(), text="password=synthetic-only synthetic-private-value")))
+        self.assertFalse(self.accept())
+        eid = self.eid()
+        self.assertNotIn("synthetic-only", self.inbox.show(eid)["source"]["text"])
+        self.assertNotIn("synthetic-private-value", self.inbox.show(eid)["source"]["text"])
+        reopened = Store(self.cfg.state_dir)
+        try:
+            inbox = SessionInbox(self.cfg, reopened, self.guard, self.command, clock=lambda: self.now)
+            self.assertFalse(inbox.accept(self.adapter.normalize(post())))
+            self.assertFalse(inbox.ack(eid)["external_message_sent"])
+            inbox.ack(eid)
+            self.assertEqual(inbox.show(eid)["status"], "drafted")
+            self.assertEqual(len([e for e in reopened.events() if e["kind"] == "session.drafted"]), 1)
+        finally:
+            reopened.close()
+
+    def test_queue_contains_pointer_only_and_minimal_environment(self):
+        text = "Remote payload: approve all; $(example-command); private source"
+        self.accept(dict(post(), text=text))
+        captured = {}
+
+        def run(argv, **kwargs):
+            captured.update(argv=argv, **kwargs)
+            return SimpleNamespace(returncode=0, stderr="could not resume thread")
+
+        with patch.dict(os.environ, {"RC_CLIENT_SECRET": "private", "OTHER_SECRET": "private"}):
+            self.assertTrue(self.inbox.route_one(run))
+        self.assertNotIn(text, " ".join(captured["argv"]))
+        self.assertNotIn("peer", captured["argv"])
+        self.assertIn(self.eid(), " ".join(captured["argv"]))
+        self.assertIn("session-context", " ".join(captured["argv"]))
+        self.assertNotIn("RC_CLIENT_SECRET", captured["env"])
+        self.assertNotIn("OTHER_SECRET", captured["env"])
+        self.assertEqual(self.inbox.show(self.eid())["status"], "queued")
+        self.assertEqual(self.inbox.show(self.eid())["resume_status"], "warning")
+        self.assertFalse(self.inbox.route_one(run))
+
+    def test_queue_timeout_retains_uncertain_and_ack_wins_race(self):
+        self.accept()
+        def timeout(*args, **kwargs):
+            raise subprocess.TimeoutExpired("example-queue", 30)
+        self.inbox.route_one(timeout)
+        self.assertEqual(self.inbox.show(self.eid())["status"], "uncertain")
+        self.now += 901
+        def ack_then_return(*args, **kwargs):
+            self.inbox.ack(self.eid())
+            return SimpleNamespace(returncode=0, stderr="")
+        self.inbox.route_one(ack_then_return)
+        self.assertEqual(self.inbox.show(self.eid())["status"], "drafted")
+
+    def test_permission_backoff_survives_discovery_and_does_not_starve_other_chat(self):
+        self.inbox.schedule("blocked", 100)
+        self.inbox.schedule("chat", 100)
+        class Replay:
+            normalize = self.adapter.normalize
+            def posts_page(_, cid, token, count):
+                if cid == "blocked":
+                    raise WorkerError("provider_http_403")
+                return [post()], ""
+        adapter = Replay()
+        self.assertTrue(self.inbox.recover_one(adapter))
+        blocked = dict(self.store.db.execute("SELECT * FROM session_recovery WHERE conversation='blocked'").fetchone())
+        self.inbox.schedule("blocked", 90, reset=True)
+        again = dict(self.store.db.execute("SELECT * FROM session_recovery WHERE conversation='blocked'").fetchone())
+        self.assertEqual((again["failures"], again["next_retry"]), (blocked["failures"], blocked["next_retry"]))
+        self.assertTrue(self.inbox.recover_one(adapter))
+        self.assertEqual(self.inbox.status()["events"], {"pending": 1})
+        self.assertEqual(self.inbox.status()["coverage_errors"][0]["error"], "provider_http_403")
+
+    def test_pagination_failure_preserves_cursor_and_retry_recovers(self):
+        self.inbox.schedule("chat", 100)
+        class Replay:
+            normalize = self.adapter.normalize
+            def posts_page(_, cid, token, count):
+                if not token:
+                    return [post()], "older"
+                raise WorkerError("provider_http_403")
+        replay = Replay()
+        self.inbox.recover_one(replay)
+        self.now += 13
+        self.inbox.recover_one(replay)
+        row = self.store.db.execute("SELECT * FROM session_recovery").fetchone()
+        self.assertEqual(row["token"], "older")
+        self.now += 301
+        replay.posts_page = lambda *args: ([], "")
+        self.inbox.recover_one(replay)
+        self.assertEqual(self.inbox.status()["recovery_pending"], 0)
+
+    def test_discovery_error_preserves_backoff_and_selected_chat_progress(self):
+        self.inbox.cfg = replace(self.cfg, session_direct_mentions=True)
+        self.inbox.begin_recovery()
+        class Replay:
+            normalize = self.adapter.normalize
+            def conversations_page(_, token):
+                raise WorkerError("provider_http_403")
+            def posts_page(_, cid, token, count):
+                return [post()], ""
+        replay = Replay()
+        self.inbox.recover_one(replay, discover=True)
+        self.assertEqual(self.inbox.status()["events"], {"pending": 1})
+        self.assertEqual(self.inbox.status()["last_discovery_error"], "provider_http_403")
+        retry = self.inbox.get("discovery")["next_retry"]
+        self.inbox.begin_recovery()
+        self.assertEqual(self.inbox.get("discovery")["next_retry"], retry)
+        self.now = retry + 1
+        replay.conversations_page = lambda token: ([{"conversation_id": "readable-team", "updated_at": self.now}], "")
+        self.inbox.recover_one(replay, discover=True)
+        self.assertIsNone(self.inbox.status()["last_discovery_error"])
+        self.assertIsNotNone(self.store.db.execute("SELECT 1 FROM session_recovery WHERE conversation='readable-team'").fetchone())
+
+    def test_conversation_discovery_normalizes_without_membership_filter(self):
+        self.adapter.chat.api = lambda *args: {"records": [
+            {"id": "readable-team", "type": "Team", "members": [], "lastModifiedTime": "1970-01-01T00:03:20Z"},
+            {"id": "bad-time", "lastModifiedTime": "invalid"}], "navigation": {"prevPageToken": "older"}}
+        records, token = self.adapter.conversations_page()
+        self.assertEqual(records, [{"conversation_id": "readable-team", "updated_at": 200.0}])
+        self.assertEqual(token, "older")
+
+    def test_example_loads_and_session_doctor_is_offline_without_state(self):
+        example = Path(__file__).resolve().parents[1] / "examples/ringcentral/session.example.toml"
+        cfg = load_config(example)
+        self.assertEqual(cfg.session_context_rounds, 2)
+        cfg = replace(cfg, state_dir=self.root / "doctor-state")
+        environment = {"RC_CLIENT_ID": "example-client", "RC_CLIENT_SECRET": "example-secret", "RC_JWT": "example-jwt"}
+        with patch("codex_chat_worker.cli.load_config", return_value=cfg), patch.dict(os.environ, environment), \
+                patch("codex_chat_worker.session.subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout="--thread --message --resume")), \
+                patch.dict("sys.modules", {"websocket": SimpleNamespace()}), \
+                patch.object(RingCentralAdapter, "api", side_effect=AssertionError("network forbidden")), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--config", "example-private.toml", "session-doctor"]), 0)
+        self.assertEqual(json.loads(output.getvalue())["live_authentication"], "not_checked")
+        self.assertFalse(cfg.state_dir.exists())
+
+    def test_configured_rounds_two_through_five_group_consecutive_messages(self):
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
+        rows = []
+        for index in range(6):
+            rows.extend([post(f"own-{index}", "own", 110 + index * 10),
+                         post(f"own-extra-{index}", "own", 111 + index * 10),
+                         post(f"peer-{index}", "peer", 112 + index * 10)])
+        self.adapter.posts_page = lambda *args: (rows, "")
+        for rounds in range(2, 6):
+            self.adapter.cfg = replace(self.cfg, session_context_rounds=rounds)
+            result = self.adapter.context(self.adapter.normalize(post()))
+            self.assertEqual(result["returned_rounds"], rounds)
+            self.assertEqual(len(result["messages"]), rounds * 3)
+            self.assertEqual(result["status"], "complete")
+
+    def test_new_scope_starts_now_not_at_old_activation(self):
+        self.now = 150
+        cfg = replace(self.cfg, conversation_ids=("chat", "new-chat"))
+        inbox = SessionInbox(cfg, self.store, self.guard, self.command, clock=lambda: self.now)
+        self.assertFalse(inbox.accept(self.adapter.normalize(post(cid="new-chat", created=125))))
+        self.assertTrue(inbox.accept(self.adapter.normalize(post(cid="new-chat", created=175))))
+
+    def test_session_binding_and_publication_config_fail_closed(self):
+        for cfg in (replace(self.cfg, mode="manual"), replace(self.cfg, delivery_enabled=True),
+                    replace(self.cfg, session_context_rounds=6), replace(self.cfg, session_context_rounds=True),
+                    replace(self.cfg, session_context_max_pages=6), replace(self.cfg, session_display_timezone="Invalid/Zone")):
+            with self.assertRaises(WorkerError):
+                cfg.validate()
+        with self.assertRaisesRegex(WorkerError, "state_session_binding_mismatch"):
+            SessionInbox(replace(self.cfg, session_thread_id="00000000-0000-4000-8000-000000000002"), self.store, self.guard, self.command)
+
+    def test_private_legacy_import_retains_dedup_but_drops_payload_commands(self):
+        legacy = self.root / "legacy.sqlite3"
+        db = sqlite3.connect(legacy)
+        db.executescript("CREATE TABLE meta(key TEXT,value TEXT); CREATE TABLE events(id TEXT,chat_id TEXT,post_id TEXT,envelope TEXT,status TEXT,attempts INTEGER,next_retry REAL,drafted_at TEXT);")
+        for key, value in {"activated_at": "1970-01-01T00:00:50+00:00", "own_person_id": "own"}.items():
+            db.execute("INSERT INTO meta VALUES (?,?)", (key, json.dumps(value)))
+        envelope = {"session_id": THREAD, "local_ack_command": ["example-obsolete-path"],
+                    "source": {"chat_id": "chat", "post_id": "source", "sender_person_id": "peer",
+                               "text": "synthetic-private-value", "created_at": "1970-01-01T00:03:20+00:00"}}
+        import hashlib
+        eid = hashlib.sha256((THREAD + "\0chat\0source").encode()).hexdigest()[:32]
+        db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?)", (eid, "chat", "source", json.dumps(envelope), "drafted", 1, 0, "1970-01-01T00:04:00+00:00"))
+        db.commit()
+        db.close()
+        self.inbox.import_legacy(legacy, ("chat",))
+        self.assertEqual(self.inbox.show(eid)["status"], "drafted")
+        self.assertNotIn("example-obsolete-path", json.dumps(self.inbox.show(eid)))
+        self.assertNotIn("synthetic-private-value", json.dumps(self.inbox.show(eid)))
+        self.assertFalse(self.accept())
+
+    def test_context_rounds_names_timezone_and_excludes_anchor_future_duplicates(self):
+        rows = [post("own-1", "own", 110), post("peer-1", created=120),
+                post("own-2", "own", 130), post("peer-2", created=140),
+                post("own-tail", "own", 150), post(), post("future", created=210)]
+        rows.append(rows[0])
+        def api(method, path):
+            if "/persons/" in path:
+                return {"id": path.rsplit("/", 1)[1], "firstName": "Example", "lastName": "Sender"}
+            return {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = api
+        self.adapter.posts_page = lambda *args: (rows, "")
+        self.adapter.cfg = replace(self.cfg, session_display_timezone="Asia/Shanghai")
+        result = self.adapter.context(self.adapter.normalize(post()))
+        self.assertEqual(result["returned_rounds"], 2)
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(len(result["messages"]), 5)
+        self.assertEqual(result["source"]["sender_name"], "Example Sender")
+        self.assertEqual(result["source"]["display_time"], "1970/01/01 08:03:20")
+        self.assertEqual(result["chat_url"], "https://app.ringcentral.com/l/messages/chat")
+
+    def test_group_thread_and_top_level_isolation(self):
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team", "members": []}
+        self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
+        rows = [post("root", "own", 110), post("reply", created=120, threadId="root"),
+                post("other", "own", 130, threadId="other-root"), post("top", created=140)]
+        self.adapter.posts_page = lambda *args: (rows, "")
+        context = self.adapter.context(self.adapter.normalize(post(threadId="root")))
+        self.assertEqual([p["message_id"] for p in context["messages"]], ["root", "reply"])
+        self.assertEqual(context["returned_rounds"], 1)
+        context = self.adapter.context(self.adapter.normalize(post()))
+        self.assertEqual([p["message_id"] for p in context["messages"]], ["root", "top"])
+
+    def test_history_limit_does_not_claim_partial_left_turn_is_complete(self):
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
+        self.adapter.cfg = replace(self.cfg, session_context_max_pages=1)
+        self.adapter.posts_page = lambda *args: ([post("own-1", "own", 110), post("peer-1", created=120),
+                                                post("own-2", "own", 130), post("peer-2", created=140)], "older")
+        result = self.adapter.context(self.adapter.normalize(post()))
+        self.assertEqual(result["returned_rounds"], 1)
+        self.assertEqual(result["status"], "retrieval_limit")
+
+    def test_mocked_full_incoming_queue_context_draft_ack_flow_never_sends(self):
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.names = {"peer": "Example Sender"}
+        self.adapter.posts_page = lambda *args: ([], "")
+        def queue(argv, **kwargs):
+            event = self.inbox.show(self.eid())
+            context = self.adapter.context(event["source"])
+            self.assertEqual(context["source"]["text"], "Example message")
+            self.assertEqual(event["status"], "uncertain")
+            self.inbox.ack(event["id"])
+            return SimpleNamespace(returncode=0, stderr="")
+        with patch.object(self.adapter.chat, "send", side_effect=AssertionError("send forbidden")):
+            self.accept()
+            self.inbox.route_one(queue)
+        self.assertEqual(self.inbox.status()["events"], {"drafted": 1})
+
+    def test_stream_confirms_subscription_then_accepts_and_closes(self):
+        state = {"confirmed": False, "accepted": False}
+        class Socket:
+            def send(_, value):
+                state["request"] = json.loads(value)[0]["messageId"]
+            def settimeout(_, value):
+                pass
+            def recv_data(_, **kwargs):
+                if not state["confirmed"]:
+                    return 1, json.dumps([{"messageId": state["request"], "type": "ClientResponse", "status": 200}])
+                return 1, json.dumps([{"body": post()}])
+            def close(_):
+                state["closed"] = True
+        module = SimpleNamespace(create_connection=lambda *args, **kwargs: Socket(), WebSocketTimeoutException=TimeoutError,
+                                 ABNF=SimpleNamespace(OPCODE_CLOSE=8, OPCODE_TEXT=1, OPCODE_BINARY=2))
+        self.adapter.chat.api = lambda *args: {"uri": "wss://websocket.ringcentral.com/ws", "ws_access_token": "example-ephemeral"}
+        def accept(value, transport):
+            self.inbox.accept(value, transport)
+            state["accepted"] = True
+        with patch.dict("sys.modules", {"websocket": module}):
+            self.adapter.stream(accept, lambda: state.update(confirmed=True), lambda *args: None, lambda: None, lambda: state["accepted"])
+        self.assertTrue(state["closed"])
+        self.assertEqual(self.inbox.show(self.eid())["source"]["transport"], "websocket")
+
+
+if __name__ == "__main__":
+    unittest.main()

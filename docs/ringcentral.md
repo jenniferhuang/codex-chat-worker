@@ -4,7 +4,7 @@
 
 The first adapter supports selected RingCentral Team Messaging chats, text messages, REST polling, question detection, bounded context, native Codex drafts, local review, and approved text posts. It uses the public Team Messaging APIs. It does not install or modify an existing local RingCentral skill.
 
-It does not include a public callback server, an active WebSocket receiver, attachments, native reply threads, or comprehensive edit/delete synchronization. A source question is fetched again before sending, so an edited/deleted question cannot silently reuse its old approval. New-message polling is not a full historical edit audit.
+The optional [existing-session receiver](desktop-session.md) adds active WebSocket reception, REST gap recovery, direct mentions, and draft context in an operator-owned Codex thread. It has no publication path. There is no public callback server, attachment processing, native reply posting, or comprehensive edit/delete synchronization. In the default approval workflow, a source question is fetched again before sending, so an edited/deleted question cannot silently reuse its old approval. New-message polling is not a full historical edit audit.
 
 ## 1. Prepare local configuration
 

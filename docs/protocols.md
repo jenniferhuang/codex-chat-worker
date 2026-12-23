@@ -46,7 +46,7 @@ Evidence IDs must occur in the supplied context. This checks provenance referenc
 
 | Provider | Receive protocol options | Reply/auth design | v0.1 status |
 | --- | --- | --- | --- |
-| RingCentral Team Messaging | REST polling; WebSocket event subscription; webhook subscriptions where supported | Team Messaging REST; JWT bearer grant to short-lived OAuth token | Polling + text sends implemented |
+| RingCentral Team Messaging | REST polling; WebSocket event subscription; webhook subscriptions where supported | Team Messaging REST; JWT bearer grant to short-lived OAuth token | Polling + reviewed sends; optional draft-only session WebSocket receiver |
 | Feishu / Lark | Event callback endpoint or SDK-managed long connection | Tenant/application tokens; message APIs | Contract/design only |
 | DingTalk | Stream SDK over a long connection or event callback endpoint | Robot/application API tokens and provider-specific reply APIs | Contract/design only |
 | WeCom (企业微信) | Application message callbacks; bot capabilities depend on app/bot type | Application access token and send API; group incoming webhooks are outbound notification channels | Contract/design only |
@@ -63,13 +63,14 @@ Do not treat an incoming notification webhook as a general-purpose receive-and-r
 | Outbound WebSocket / Stream | Short-lived auth renewal, heartbeat, reconnect with jitter, subscription confirmation, REST replay after reconnect |
 | Public webhook | Verify provider signature/authentication and challenge; enforce replay window; durably enqueue before acknowledgment; keep agent work out of the callback |
 
-Only polling is implemented here. There is no public webhook listener. Future verified webhook receivers should run behind a deployment-controlled HTTPS ingress. A generic HTTP forwarder does not replace provider-specific verification.
+Polling and the optional [session WebSocket receiver](desktop-session.md) are implemented here. There is no public webhook listener. Future verified webhook receivers should run behind a deployment-controlled HTTPS ingress. A generic HTTP forwarder does not replace provider-specific verification.
 
 ## Native agent protocols
 
 | Agent interface | Intended use | Status |
 | --- | --- | --- |
 | `codex exec` | Independent reasoning calls; JSON Schema output; worker-managed context | Implemented |
+| Locally compatible `codex queue` | Event-ID notices to an existing operator-owned thread; local inbox/context/ack commands | Optional draft-only session mode; capability check required |
 | Codex app-server | Long-lived threads, streaming events, explicit native approval requests | Design extension |
 | Another local agent CLI | Implement the structured draft contract with fixed argv and bounded input | Extension point |
 
