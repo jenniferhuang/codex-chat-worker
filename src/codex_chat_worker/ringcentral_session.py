@@ -40,6 +40,9 @@ class RingCentralSessionAdapter:
     def normalize(self, raw, conversation=None):
         if not isinstance(raw, dict) or raw.get("type", "TextMessage") != "TextMessage":
             return None
+        # Some service notifications have TextMessage type but no person actor.
+        if raw.get("creatorId") is None:
+            return None
         raw = dict(raw)
         if conversation is not None:
             raw.setdefault("chatId", conversation)

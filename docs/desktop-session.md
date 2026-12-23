@@ -86,8 +86,9 @@ governed by the existing approval/outbox path.
 
 Selected conversations match all new text posts by other people. Optional direct
 mentions match explicit person mentions in other accessible conversations. Own
-messages, edits, system events, historical posts before activation, and duplicates
-do not create drafts. A newly selected conversation starts at its scope activation
+messages, edits, system events, posts without a person identity, historical posts
+before activation, and duplicates do not create drafts. A newly selected
+conversation starts at its scope activation
 time. A user sending their own test message must have another person reply.
 
 The receiver confirms its subscription, sends heartbeats, reconnects with jitter,

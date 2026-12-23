@@ -62,6 +62,10 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(self.accept(dict(post(pid="markup", cid="outside"), text="![:Person](own)")))
         self.assertTrue(self.accept())
 
+    def test_senderless_service_notification_does_not_impersonate_a_person(self):
+        self.assertIsNone(self.adapter.normalize(post(sender=None)))
+        self.assertEqual(self.inbox.status()["events"], {})
+
     def test_redaction_dedup_restart_and_local_ack(self):
         self.assertTrue(self.accept(dict(post(), text="password=synthetic-only synthetic-private-value")))
         self.assertFalse(self.accept())
