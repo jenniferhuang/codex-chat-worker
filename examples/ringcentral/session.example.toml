@@ -24,7 +24,10 @@ queue_executable = "codex"
 # queue_home = "~/.codex"
 # workdir = "~"
 direct_mentions = false
-context_messages = 5
+# If the trigger and latest candidates are all today in display_timezone.
+context_messages = 4
+# Used for an older trigger or when the latest candidates span other dates.
+context_older_messages = 2
 context_max_pages = 3
 display_timezone = "UTC"
 # Optional private display-name overrides. Never commit real names or IDs.

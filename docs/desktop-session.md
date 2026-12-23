@@ -125,13 +125,23 @@ Other applications or profiles using the same provider quota are not coordinated
 by this local database and can still cause rate limits. No read is retried in a
 tight loop, and a REST cooldown does not close an already subscribed WebSocket.
 
-Context returns the latest five individual messages preceding the trigger by
-default, ordered from oldest to newest. Set `session.context_messages` to change
-this limit (1–200), subject to the worker-wide message and character budgets.
-Consecutive posts by the same person and posts by different group members each
-count separately. Legacy `session.context_rounds` values of 2–5 are accepted for
-profile compatibility and ignored. Profiles using only that legacy key receive
-the new five-message default. Replace it with `context_messages = 5` when upgrading.
+Context selects individual messages preceding the trigger, ordered from oldest
+to newest. The current date is captured once per context read in
+`session.display_timezone`. When the trigger and its latest four eligible history
+messages are all from today, the default limit is four. An older trigger or mixed
+dates among those candidates uses the latest two instead. For example, three
+messages from today and one from yesterday selects the latest two. Older
+history outside the latest four does not change an all-today selection. Fewer
+available messages return their actual count.
+
+Set `session.context_messages = 4` and `session.context_older_messages = 2` to
+configure these limits (each 1–200), subject to worker-wide message and character
+budgets. A sent Glip post counts as one message, keyed by its provider message ID.
+Consecutive posts by the same person, identical text with different IDs, and
+empty-body posts each count separately. Repeated IDs count only once. Legacy
+`session.context_rounds` values of 2–5 are accepted for profile compatibility and
+ignored. Profiles using only that legacy key receive the new date-based defaults.
+Replace it with the two message-limit settings when upgrading.
 Thread context reads the dedicated
 `GET /team-messaging/v1/chats/{chatId}/threads/{threadId}/posts` endpoint. The
 parent post has a separate ID, supplied by `parentPostId`, and is read separately
@@ -143,9 +153,11 @@ the trigger and later timestamps, deduplicates, and respects message/character
 limits plus 1–5 history pages (default three). Fetching stops once enough eligible
 messages have been collected. A short history returns its actual available count.
 Page limits and read failures retain available messages and report the limitation.
-The result reports `requested_messages`, `returned_messages`, `time_range` (local
-start/end, or null for empty history), `timezone_label`, limitations, name lookup
-failures, and the configured IANA timezone. Counts and time ranges are computed
+The result reports `requested_messages`, `returned_messages`, `context_selection`
+(`today` or `older_or_mixed_dates`), the captured `context_date`, `trigger_date`,
+both configured limits, `time_range` (local start/end, or null for empty history),
+`timezone_label`, limitations, name lookup failures, and the configured IANA
+timezone. Counts and time ranges are computed
 after deduplication, scope filtering, and final character-budget trimming.
 
 The status-only command exposes no message body and performs no service reads.
@@ -170,8 +182,9 @@ requested IDs. Name-cache records are private local state and belong outside Git
 The backend builds `context_summary` and the complete `context_markdown` details
 section deterministically. Its heading includes the actual message count, chat
 name, first/last local timestamps, and UTC offset, for example
-`最近 5 条消息 · Example Group · 2026/01/01 10:00:00 – 2026/01/01 10:04:00（UTC+8）`.
-Each quoted message includes its resolved sender and local timestamp. Empty
+`最近 4 条消息 · Example Group · 2026/01/01 10:00:00 – 2026/01/01 10:03:00（UTC+8）`.
+Each quoted message includes its resolved sender, local timestamp, and provider
+message ID for count verification. Empty
 history explicitly reports zero messages without a fabricated date range.
 The session instruction requests **原文**, speaker/local time, a blockquote, chat
 hyperlink, source/event IDs, the backend-rendered `context_markdown` copied

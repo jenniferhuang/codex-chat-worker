@@ -47,7 +47,7 @@ class SessionTests(unittest.TestCase):
         self.addCleanup(self.store.close)
         self.command = ("example-python", "-m", "codex_chat_worker", "--config", "example-private.toml")
         self.inbox = SessionInbox(self.cfg, self.store, self.guard, self.command, clock=lambda: self.now)
-        self.adapter = RingCentralSessionAdapter(RingCentralAdapter(self.cfg, self.guard))
+        self.adapter = RingCentralSessionAdapter(RingCentralAdapter(self.cfg, self.guard), clock=lambda: self.now)
 
     def accept(self, raw=None):
         return self.inbox.accept(self.adapter.normalize(raw or post()))
@@ -193,7 +193,8 @@ class SessionTests(unittest.TestCase):
     def test_example_loads_and_session_doctor_is_offline_without_state(self):
         example = Path(__file__).resolve().parents[1] / "examples/ringcentral/session.example.toml"
         cfg = load_config(example)
-        self.assertEqual(cfg.session_context_messages, 5)
+        self.assertEqual(cfg.session_context_messages, 4)
+        self.assertEqual(cfg.session_context_older_messages, 2)
         cfg = replace(cfg, state_dir=self.root / "doctor-state")
         environment = {"RC_CLIENT_ID": "example-client", "RC_CLIENT_SECRET": "example-secret", "RC_JWT": "example-jwt"}
         with patch("codex_chat_worker.cli.load_config", return_value=cfg), patch.dict(os.environ, environment), \
@@ -225,16 +226,17 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(result["status"], "complete")
             self.assertNotIn("returned_rounds", result)
 
-    def test_legacy_rounds_profile_uses_five_messages_and_new_setting_takes_precedence(self):
+    def test_legacy_rounds_profile_uses_date_limits_and_new_setting_takes_precedence(self):
         example = Path(__file__).resolve().parents[1] / "examples/ringcentral/session.example.toml"
         profile = self.root / "legacy.toml"
         original = example.read_text()
-        profile.write_text(original.replace("context_messages = 5", "context_rounds = 2"))
-        self.assertEqual(load_config(profile).session_context_messages, 5)
-        profile.write_text(original.replace("context_messages = 5", "context_rounds = 2\ncontext_messages = 3"))
+        profile.write_text(original.replace("context_messages = 4", "context_rounds = 2"))
+        self.assertEqual(load_config(profile).session_context_messages, 4)
+        self.assertEqual(load_config(profile).session_context_older_messages, 2)
+        profile.write_text(original.replace("context_messages = 4", "context_rounds = 2\ncontext_messages = 3"))
         self.assertEqual(load_config(profile).session_context_messages, 3)
         for invalid in ("true", "6", '"2"'):
-            profile.write_text(original.replace("context_messages = 5", "context_rounds = " + invalid))
+            profile.write_text(original.replace("context_messages = 4", "context_rounds = " + invalid))
             with self.assertRaisesRegex(WorkerError, "invalid_session_context_limit"):
                 load_config(profile)
 
@@ -245,26 +247,108 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(inbox.accept(self.adapter.normalize(post(cid="new-chat", created=125))))
         self.assertTrue(inbox.accept(self.adapter.normalize(post(cid="new-chat", created=175))))
 
-    def test_latest_five_group_posts_across_days_include_each_sender_separately(self):
+    def test_latest_two_group_posts_across_days_include_each_sender_separately(self):
         self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team", "name": "Example Group"}
         self.adapter.names = {"own": "Example Worker", "peer": "Example Sender", "other": "Example Other"}
         rows = [post(str(index), "peer" if index % 2 else "other", index * 86400) for index in range(1, 14)]
         self.adapter.posts_page = lambda *args: (list(reversed(rows)) + [rows[-1]], "older")
         result = self.adapter.context(self.adapter.normalize(post(created=14 * 86400)))
-        self.assertEqual([p["message_id"] for p in result["messages"]], ["9", "10", "11", "12", "13"])
-        self.assertEqual((result["returned_messages"], result["status"], result["pages"]), (5, "complete", 1))
+        self.assertEqual([p["message_id"] for p in result["messages"]], ["12", "13"])
+        self.assertEqual((result["returned_messages"], result["status"], result["pages"]), (2, "complete", 1))
+        self.assertEqual(result["context_selection"], "older_or_mixed_dates")
         self.assertEqual(result["context_summary"],
-                         "最近 5 条消息 · Example Group · 1970/01/10 00:00:00 – 1970/01/14 00:00:00（UTC）")
-        self.assertEqual(result["context_markdown"].count("> Example message"), 5)
+                         "最近 2 条消息 · Example Group · 1970/01/13 00:00:00 – 1970/01/14 00:00:00（UTC）")
+        self.assertEqual(result["context_markdown"].count("> Example message"), 2)
 
-    def test_context_stops_after_five_without_fetching_older_page(self):
+    def test_context_stops_after_four_without_fetching_older_page(self):
         self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
         self.adapter.names = {"peer": "Example Sender"}
         rows = [post(str(index), created=110 + index) for index in range(5)]
         with patch.object(self.adapter, "posts_page", return_value=(rows, "older")) as page:
             result = self.adapter.context(self.adapter.normalize(post()))
         self.assertEqual(page.call_count, 1)
-        self.assertEqual((result["returned_messages"], result["status"]), (5, "complete"))
+        self.assertEqual((result["returned_messages"], result["status"]), (4, "complete"))
+
+    def test_distinct_ids_with_identical_sender_body_and_time_count_separately(self):
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.names = {"peer": "Example Sender"}
+        rows = [post(str(index), created=110) for index in range(5)]
+        self.adapter.posts_page = lambda *args: (rows, "older")
+        result = self.adapter.context(self.adapter.normalize(post()))
+        self.assertEqual([p["message_id"] for p in result["messages"]], ["1", "2", "3", "4"])
+        self.assertEqual(result["returned_messages"], 4)
+        self.assertEqual(result["context_markdown"].count("消息 ID `"), 4)
+
+    def test_duplicate_ids_across_pages_count_once_including_empty_posts(self):
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.names = {"peer": "Example Sender"}
+        rows = [dict(post(str(index), created=110 + index), text="") for index in range(4)]
+        with patch.object(self.adapter, "posts_page", side_effect=[
+                ([rows[3], rows[2], rows[3]], "older"), ([rows[2], rows[1], rows[0]], "")]) as page:
+            result = self.adapter.context(self.adapter.normalize(post()))
+        self.assertEqual(page.call_count, 2)
+        self.assertEqual([p["message_id"] for p in result["messages"]], ["0", "1", "2", "3"])
+        self.assertEqual((result["returned_messages"], result["context_selection"]), (4, "today"))
+
+    def test_three_today_and_one_yesterday_use_latest_two_in_local_timezone(self):
+        self.now = datetime.fromisoformat("2026-01-02T14:00:00+08:00").timestamp()
+        self.adapter.cfg = replace(self.cfg, session_display_timezone="Asia/Shanghai")
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.names = {"peer": "Example Sender"}
+        rows = [post("yesterday", created=self.now - 86400)] + [
+            post(str(index), created=self.now - 100 + index) for index in range(3)]
+        with patch.object(self.adapter, "posts_page", side_effect=[
+                (list(reversed(rows[1:])), "older"), ([rows[0]], "even-older")]) as page:
+            result = self.adapter.context(self.adapter.normalize(post(created=self.now)))
+        self.assertEqual(page.call_count, 2)
+        self.assertEqual([p["message_id"] for p in result["messages"]], ["1", "2"])
+        self.assertEqual((result["requested_messages"], result["context_selection"]), (2, "older_or_mixed_dates"))
+        self.assertEqual(result["context_date"], "2026-01-02")
+
+    def test_latest_four_today_ignore_older_history_in_same_page(self):
+        self.now = 100000
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.names = {"peer": "Example Sender"}
+        rows = [post("yesterday", created=100)] + [post(str(index), created=90000 + index) for index in range(6)]
+        self.adapter.posts_page = lambda *args: (list(reversed(rows)), "older")
+        result = self.adapter.context(self.adapter.normalize(post(created=self.now)))
+        self.assertEqual([p["message_id"] for p in result["messages"]], ["2", "3", "4", "5"])
+        self.assertEqual(result["context_selection"], "today")
+
+    def test_older_trigger_stops_after_two_without_older_page(self):
+        self.now = 100000
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.names = {"peer": "Example Sender"}
+        with patch.object(self.adapter, "posts_page", return_value=(
+                [post("latest-1", created=110), post("latest-2", created=120)], "older")) as page:
+            result = self.adapter.context(self.adapter.normalize(post()))
+        self.assertEqual(page.call_count, 1)
+        self.assertEqual((result["returned_messages"], result["context_selection"]), (2, "older_or_mixed_dates"))
+
+    def test_older_thread_parent_changes_short_today_history_to_two(self):
+        self.now = 100000
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team"}
+        self.adapter.names = {"peer": "Example Sender"}
+        rows = [post(str(index), created=90000 + index, threadId="thread", parentPostId="parent")
+                for index in range(3)]
+        self.adapter.thread_posts_page = lambda *args: (rows, "")
+        self.adapter.get_post = lambda *args: post("parent", created=100)
+        result = self.adapter.context(self.adapter.normalize(
+            post(created=self.now, threadId="thread", parentPostId="parent")))
+        self.assertEqual([p["message_id"] for p in result["messages"]], ["1", "2"])
+        self.assertEqual((result["scope"], result["context_selection"]), ("thread", "older_or_mixed_dates"))
+
+    def test_context_date_is_frozen_when_read_crosses_local_midnight(self):
+        start = datetime.fromisoformat("2026-01-02T23:59:59+08:00").timestamp()
+        self.adapter.cfg = replace(self.cfg, session_display_timezone="Asia/Shanghai")
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.names = {"peer": "Example Sender"}
+        rows = [post(str(index), created=start - 100 + index) for index in range(4)]
+        with patch.object(self.adapter, "clock", side_effect=[start, start + 2]), \
+                patch.object(self.adapter, "posts_page", side_effect=[(rows[2:], "older"), (rows[:2], "")]):
+            result = self.adapter.context(self.adapter.normalize(post(created=start)))
+        self.assertEqual((result["returned_messages"], result["context_selection"]), (4, "today"))
+        self.assertEqual(result["context_date"], "2026-01-02")
 
     def test_context_counts_available_messages_when_next_page_fails(self):
         self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
@@ -285,25 +369,28 @@ class SessionTests(unittest.TestCase):
         result = self.adapter.context(self.adapter.normalize(post()))
         self.assertEqual([p["message_id"] for p in result["messages"]], ["2", "3", "4"])
         self.assertEqual((result["requested_messages"], result["returned_messages"], result["status"]),
-                         (5, 3, "retrieval_limit"))
+                         (4, 3, "retrieval_limit"))
         self.assertIn("最近 3 条消息", result["context_markdown"])
         self.assertEqual(result["time_range"]["start"], "1970/01/01 00:01:52")
         self.assertIn("context_size_limit", result["warnings"])
 
-    def test_full_thread_history_does_not_force_parent_beyond_five_messages(self):
+    def test_full_thread_history_does_not_force_parent_beyond_four_messages(self):
         self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team"}
         self.adapter.names = {"peer": "Example Sender"}
         self.adapter.thread_posts_page = lambda *args: ([post(str(index), created=110 + index,
             threadId="thread-key", parentPostId="parent-post") for index in range(6)], "")
-        self.adapter.get_post = lambda *args: self.fail("Five replies already provide the requested context")
+        self.adapter.get_post = lambda *args: self.fail("Four replies already provide the requested context")
         result = self.adapter.context(self.adapter.normalize(post(threadId="thread-key", parentPostId="parent-post")))
-        self.assertEqual([p["message_id"] for p in result["messages"]], ["1", "2", "3", "4", "5"])
-        self.assertEqual(result["returned_messages"], 5)
+        self.assertEqual([p["message_id"] for p in result["messages"]], ["2", "3", "4", "5"])
+        self.assertEqual(result["returned_messages"], 4)
 
     def test_session_binding_and_publication_config_fail_closed(self):
         for cfg in (replace(self.cfg, mode="manual"), replace(self.cfg, delivery_enabled=True),
                     replace(self.cfg, session_context_messages=0), replace(self.cfg, session_context_messages=201),
                     replace(self.cfg, session_context_messages=True),
+                    replace(self.cfg, session_context_older_messages=0),
+                    replace(self.cfg, session_context_older_messages=201),
+                    replace(self.cfg, session_context_older_messages=True),
                     replace(self.cfg, session_context_max_pages=6), replace(self.cfg, session_display_timezone="Invalid/Zone")):
             with self.assertRaises(WorkerError):
                 cfg.validate()
@@ -343,15 +430,15 @@ class SessionTests(unittest.TestCase):
         self.adapter.posts_page = lambda *args: (rows, "")
         self.adapter.cfg = replace(self.cfg, session_display_timezone="Asia/Shanghai")
         result = self.adapter.context(self.adapter.normalize(post()))
-        self.assertEqual(result["returned_messages"], 5)
+        self.assertEqual(result["returned_messages"], 4)
         self.assertEqual(result["status"], "complete")
-        self.assertEqual(len(result["messages"]), 5)
+        self.assertEqual(len(result["messages"]), 4)
         self.assertEqual(result["source"]["sender_name"], "Example Sender")
         self.assertEqual(result["source"]["display_time"], "1970/01/01 08:03:20")
         self.assertEqual(result["chat_url"], "https://app.ringcentral.com/l/messages/chat")
-        self.assertEqual(result["time_range"], {"start": "1970/01/01 08:01:50", "end": "1970/01/01 08:02:30"})
+        self.assertEqual(result["time_range"], {"start": "1970/01/01 08:02:00", "end": "1970/01/01 08:02:30"})
         self.assertEqual(result["timezone_label"], "UTC+8")
-        self.assertIn("最近 5 条消息 · Chat chat · 1970/01/01 08:01:50 – 1970/01/01 08:02:30（UTC+8）",
+        self.assertIn("最近 4 条消息 · Chat chat · 1970/01/01 08:02:00 – 1970/01/01 08:02:30（UTC+8）",
                       result["context_markdown"])
 
     def test_group_thread_and_top_level_isolation(self):
@@ -546,7 +633,7 @@ class SessionTests(unittest.TestCase):
         self.adapter.chat.api = api
         self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
         result = self.adapter.context(self.adapter.normalize(post(threadId="thread-key", parentPostId="parent-post")))
-        self.assertEqual(result["status"], "insufficient_history")
+        self.assertEqual(result["status"], "complete")
         self.assertEqual(result["returned_messages"], 4)
         self.assertEqual(result["pages"], 2)
         self.assertEqual([p["message_id"] for p in result["messages"]], ["parent-post", "peer-1", "own-2", "peer-2"])
@@ -632,9 +719,9 @@ class SessionTests(unittest.TestCase):
         self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
         self.adapter.cfg = replace(self.cfg, session_context_max_pages=1)
         self.adapter.posts_page = lambda *args: ([post("own-1", "own", 110), post("peer-1", created=120),
-                                                post("own-2", "own", 130), post("peer-2", created=140)], "older")
+                                                post("own-2", "own", 130)], "older")
         result = self.adapter.context(self.adapter.normalize(post()))
-        self.assertEqual(result["returned_messages"], 4)
+        self.assertEqual(result["returned_messages"], 3)
         self.assertEqual(result["status"], "retrieval_limit")
 
     def test_mocked_full_incoming_queue_context_draft_ack_flow_never_sends(self):

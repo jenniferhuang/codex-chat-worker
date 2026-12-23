@@ -44,7 +44,7 @@ flowchart LR
 | Delivery uncertainty after a crash or network failure | Held for reconciliation; never retried automatically |
 | Lifecycle hooks | Durable events plus an optional trusted local command |
 | RingCentral Team Messaging | REST polling and approved text posts; optional draft-only session receiver |
-| RingCentral WebSocket | Optional session mode with private inbox, reconnect/replay, mentions, and recent-message context |
+| RingCentral WebSocket | Optional session mode with private inbox, reconnect/replay, mentions, and date-based recent-message limits with message IDs |
 | Public webhooks and other chat services | Protocol designs; adapters are not implemented |
 | Existing local Codex session | Optional queue notice plus local inbox/context/ack commands; compatible CLI required |
 | Codex app-server | Future adapter; default reasoning uses isolated `codex exec` calls |

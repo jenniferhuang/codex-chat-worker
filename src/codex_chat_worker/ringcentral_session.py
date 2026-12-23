@@ -9,7 +9,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 import uuid
 from zoneinfo import ZoneInfo
 
-from .context import render_context
+from .context import context_limit, render_context
 from .models import WorkerError
 from .provider_http import ProviderHTTPError
 from .ringcentral import provider_id
@@ -203,7 +203,18 @@ class RingCentralSessionAdapter:
         cid, anchor = source["conversation_id"], source["created_at"]
         warnings, records, tokens, errors = set(), {}, set(), []
         scope, title = "unavailable", self.cfg.session_conversation_names.get(cid, "Chat " + cid)
-        requested = self.cfg.session_context_messages
+        zone = ZoneInfo(self.cfg.session_display_timezone)
+        # Freeze the date once so a slow read crossing midnight is consistent.
+        now = self.clock()
+
+        def selection():
+            ordered = sorted(records.values(), key=lambda p: (p["created_at"], p["message_id"]))
+            policy = context_limit(ordered, anchor, zone, now, self.cfg.session_context_messages,
+                                   self.cfg.session_context_older_messages)
+            return ordered, policy
+
+        _, policy = selection()
+        requested = policy["requested_messages"]
         token, exhausted, pages = "", False, 0
         try:
             chat = self.chat.api("GET", "/team-messaging/v1/chats/" + quote(provider_id(cid), safe=""))
@@ -235,6 +246,8 @@ class RingCentralSessionAdapter:
                             raise WorkerError("provider_thread_parent_mismatch")
                         parent = candidate
                     include(value)
+                _, policy = selection()
+                requested = policy["requested_messages"]
                 # Replies and their parent are separate resources. Only add the
                 # parent at the end, never across an unknown pagination gap.
                 if scope == "thread" and not next_token and len(records) < requested:
@@ -248,6 +261,8 @@ class RingCentralSessionAdapter:
                         if root.get("threadId") not in (None, "", thread):
                             raise WorkerError("provider_thread_mismatch")
                         include(root)
+                _, policy = selection()
+                requested = policy["requested_messages"]
                 token = next_token
                 exhausted = not token
                 if len(records) >= requested or exhausted:
@@ -266,8 +281,9 @@ class RingCentralSessionAdapter:
                 posts = posts[1:]
             return posts
 
-        selected = bounded(sorted(records.values(), key=lambda p: (p["created_at"], p["message_id"]))[-requested:])
-        zone = ZoneInfo(self.cfg.session_display_timezone)
+        ordered, policy = selection()
+        requested = policy["requested_messages"]
+        selected = bounded(ordered[-requested:])
 
         def display(post):
             return {**post, "sender_name": self._person(post["sender_id"], warnings),
@@ -284,7 +300,7 @@ class RingCentralSessionAdapter:
         return {"source_trust": "untrusted_external_content", "source": rendered_source,
                 "conversation_name": display_name(self.guard.redact(str(title))), "chat_url": self.link(cid),
                 "scope": scope, "display_timezone": self.cfg.session_display_timezone,
-                "requested_messages": requested, **presentation,
+                **policy, **presentation,
                 "status": status, "warnings": sorted(warnings), "request_errors": errors,
                 "pages": pages, "messages": messages}
 

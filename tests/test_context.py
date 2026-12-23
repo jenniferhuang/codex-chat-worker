@@ -3,16 +3,50 @@ import unittest
 from zoneinfo import ZoneInfo
 
 import support  # noqa: F401
-from codex_chat_worker.context import render_context
+from codex_chat_worker.context import context_limit, render_context
 
 
 def message(created, text="Example text"):
     value = datetime.fromisoformat(created)
-    return {"created_at": value.timestamp(), "display_time": value.strftime("%Y/%m/%d %H:%M:%S"),
+    return {"message_id": "example-message", "created_at": value.timestamp(),
+            "display_time": value.strftime("%Y/%m/%d %H:%M:%S"),
             "sender_name": "Example Sender", "text": text}
 
 
 class ContextTests(unittest.TestCase):
+    def policy(self, rows, source="2026-01-02T12:00:00+08:00", now="2026-01-02T13:00:00+08:00"):
+        return context_limit(rows, datetime.fromisoformat(source).timestamp(), ZoneInfo("Asia/Shanghai"),
+                             datetime.fromisoformat(now).timestamp(), 4, 2)
+
+    def test_all_latest_four_today_use_four_ignoring_older_history(self):
+        rows = [message("2026-01-01T10:00:00+08:00")] + [
+            message(f"2026-01-02T10:0{index}:00+08:00") for index in range(4)]
+        policy = self.policy(rows)
+        self.assertEqual((policy["requested_messages"], policy["context_selection"]), (4, "today"))
+        self.assertEqual(policy["context_date"], "2026-01-02")
+
+    def test_mixed_latest_four_use_latest_two(self):
+        rows = [message("2026-01-01T23:59:59+08:00")] + [
+            message(f"2026-01-02T10:0{index}:00+08:00") for index in range(3)]
+        self.assertEqual(self.policy(rows)["requested_messages"], 2)
+
+    def test_old_event_is_compared_to_current_day_not_trigger_day(self):
+        rows = [message("2026-01-01T10:00:00+08:00") for _ in range(4)]
+        policy = self.policy(rows, source="2026-01-01T12:00:00+08:00")
+        self.assertEqual(policy["requested_messages"], 2)
+        self.assertEqual(policy["trigger_date"], "2026-01-01")
+
+    def test_local_midnight_and_short_same_day_history(self):
+        rows = [message("2026-01-01T23:59:59+08:00")]
+        self.assertEqual(self.policy(rows, source="2026-01-02T00:00:01+08:00")["requested_messages"], 2)
+        rows = [message("2026-01-02T00:00:00+08:00")]
+        self.assertEqual(self.policy(rows, now="2026-01-01T16:00:01+00:00")["requested_messages"], 4)
+
+    def test_each_rendered_post_has_a_message_id(self):
+        result = render_context([message("2026-01-01T10:00:00+08:00")], "Example Group",
+                                ZoneInfo("Asia/Shanghai"), 0)
+        self.assertIn("消息 ID `example-message`", result["context_markdown"])
+
     def test_empty_history_reports_zero_and_no_date_range(self):
         result = render_context([], "Example Group", ZoneInfo("Asia/Shanghai"), 0)
         self.assertEqual(result["returned_messages"], 0)
