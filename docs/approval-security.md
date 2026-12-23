@@ -19,7 +19,7 @@ A source revision with an active or confirmed-sent draft cannot silently create 
 
 ## Secret handling
 
-- Only environment variable **names** are checked into configuration examples. Real credentials are supplied to the worker process by an operator or secret manager.
+- Configuration examples contain environment variable **names** or synthetic private-file references. Real credentials are supplied by an operator or secret manager. An optional JSON source is read in memory, uses an exact JWT label, and must match the trusted platform origin; environment values take precedence.
 - OAuth access tokens are kept in memory and renewed before expiry. They are never written to SQLite or logs.
 - API failures are reduced to fixed error codes and HTTP status codes. Response bodies, tokenized URLs, raw exception messages, and subprocess stderr are not logged.
 - Agent and hook subprocesses receive a small environment allowlist; RingCentral, GitHub, and arbitrary worker environment variables are not inherited.

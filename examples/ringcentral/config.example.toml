@@ -24,6 +24,9 @@ auto_sender_ids = []
 [ringcentral]
 server = "https://platform.ringcentral.com"
 # Credentials use the default RC_CLIENT_ID, RC_CLIENT_SECRET, RC_JWT names.
+# Or reference an existing private JSON file outside this checkout:
+# credentials_file = "~/.config/my-messaging/private-credentials.json"
+# credentials_jwt_label = "example-bot"
 
 [agent]
 executable = "codex"

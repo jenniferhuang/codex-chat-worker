@@ -20,7 +20,7 @@ python3 tools/check_repository.py
 chat-worker demo
 ```
 
-Tests use synthetic data, fake service responses, and fake native-agent processes. They do not read real messaging credentials, send live chat messages, or spend model tokens. They cover message replay, bootstrap, watch lifecycle, stale approvals, automatic scope, approval tampering, crash recovery, delivery uncertainty, bounded context, hook cursor behavior, credential redaction, and native subprocess isolation.
+Tests use synthetic data, fake service responses, and fake native-agent processes. They do not read real messaging credentials, send live chat messages, or spend model tokens. They cover message replay, bootstrap, watch lifecycle, stale approvals, automatic scope, approval tampering, crash recovery, delivery uncertainty, bounded context, hook cursor behavior, credential-source precedence and origin checks, credential redaction, and native subprocess isolation.
 
 ## Implement another provider
 

@@ -4,13 +4,13 @@ import base64
 from datetime import datetime
 import json
 import math
-import os
 import re
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .credential_source import load_credentials
 from .models import Message, WorkerError
 
 
@@ -52,14 +52,14 @@ class RingCentralAdapter:
         self.token, self.expires = "", 0
 
     def check_environment(self):
-        if any(not os.environ.get(name) for name in (self.cfg.client_id_env, self.cfg.client_secret_env, self.cfg.jwt_env)):
-            raise WorkerError("missing_ringcentral_environment")
+        credentials = load_credentials(self.cfg)
+        for value in (credentials.client_id, credentials.client_secret, credentials.jwt):
+            self.guard.add(value)
+        return credentials
 
     def authenticate(self):
-        self.check_environment()
-        client_id, secret, assertion = (os.environ[name] for name in (self.cfg.client_id_env, self.cfg.client_secret_env, self.cfg.jwt_env))
-        for value in (client_id, secret, assertion):
-            self.guard.add(value)
+        credentials = self.check_environment()
+        client_id, secret, assertion = credentials.client_id, credentials.client_secret, credentials.jwt
         basic = base64.b64encode((client_id + ":" + secret).encode()).decode()
         self.guard.add(basic)
         status, value = self.transport.request("POST", self.cfg.server + "/restapi/oauth/token",

@@ -30,6 +30,21 @@ The checked-in `.env.example` lists names with empty values; the application doe
 
 The server is restricted to the production and development RingCentral platform origins. Arbitrary proxy URLs cannot receive credentials through this setting. If a deployment needs a network proxy, configure it outside the adapter and review its trust boundary.
 
+### Reuse an existing private credential source
+
+An existing operator-owned JSON credential file can be referenced without duplicating its values:
+
+~~~toml
+[ringcentral]
+server = "https://platform.ringcentral.com"
+credentials_file = "~/.config/my-messaging/private-credentials.json"
+credentials_jwt_label = "example-bot"
+~~~
+
+The private file must contain string fields named clientId, clientSecret, and server, plus a jwt object mapping the exact configured label to its assertion string. No fallback to another label is allowed. The source server must exactly match the configured trusted origin. Relative file paths resolve beside the TOML profile. Keep both files outside the repository with permissions restricted to the operator.
+
+Environment variables take precedence for each credential. If all three are present, the file is not read. Otherwise the source fills missing values. Resolved secrets are registered with the redaction guard, remain in worker memory, and are excluded from the agent/hook environment. File parsing errors expose a fixed code without source contents or paths. Local review commands also need a readable source when a file reference is configured.
+
 ## 2. Prepare Codex
 
 Install and authenticate Codex using the [official CLI guide](https://developers.openai.com/codex/cli/). Use a dedicated agent account/environment for sensitive deployments. The adapter checks the installed CLI for `--sandbox`, `--ephemeral`, `--output-schema`, `--output-last-message`, and `--ignore-user-config`. An incompatible build fails rather than falling back to an unverified desktop queue command.
@@ -42,7 +57,7 @@ chat-worker --config ~/.config/codex-chat-worker/config.toml bootstrap
 chat-worker --config ~/.config/codex-chat-worker/config.toml run --once
 ```
 
-`doctor` checks configuration, required environment variable presence, and Codex CLI capabilities. It does not authenticate to RingCentral, invoke a model, or send a message. `bootstrap` authenticates, verifies the expected account, and records recent messages as context without drafting replies.
+`doctor` checks configuration, credential presence (environment or private file), and Codex CLI capabilities. It does not authenticate to RingCentral, invoke a model, or send a message. `bootstrap` authenticates, verifies the expected account, and records recent messages as context without drafting replies.
 
 ## 3. Review a new question
 

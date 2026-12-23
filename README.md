@@ -28,6 +28,8 @@ flowchart LR
 - [Adapter contracts and communication protocols](docs/protocols.md)
 - [Approval, security, and privacy](docs/approval-security.md)
 - [RingCentral implementation and setup](docs/ringcentral.md)
+- [Install a versioned release](docs/install.md)
+- [Align an existing SideChat setup](docs/setup-alignment.md)
 - [Development, verification, and limitations](docs/development.md)
 
 ## What this first version implements
@@ -45,6 +47,10 @@ flowchart LR
 | Codex app-server, persistent agent threads | Future adapter; this version uses isolated `codex exec` calls |
 
 This is an initial reference implementation for a single worker and one service account, with explicitly selected conversations. It does not claim production delivery guarantees or completed integrations for every provider.
+
+## Releases and installation
+
+[v0.1.0 preview](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.0) provides a Python wheel, source archive, and checksums. Follow the [installation guide](docs/install.md) to install it in a private virtual environment. The package is not published to PyPI. Live account interoperability remains unverified for this preview.
 
 ## Try it without credentials
 
@@ -78,6 +84,6 @@ chat-worker --config /path/to/local-config.toml dispatch
 
 ## Repository hygiene
 
-Credentials are read from the process environment. OAuth tokens stay in memory. Runtime databases, local configuration, auth files, logs, and environment files are ignored. Examples contain no real people, conversations, credentials, or captured messages.
+Credentials are read from the process environment or an explicitly referenced private JSON file. Environment values take precedence; secrets are never copied into the repository. OAuth tokens stay in memory. Runtime databases, local configuration, auth files, logs, and environment files are ignored. Examples contain no real people, conversations, credentials, or captured messages.
 
 Run `python3 tools/check_repository.py` before publishing changes. The scanner checks tracked content for common credential patterns and unsafe artifacts, and validates local documentation links. It is a preventive check, not a proof that arbitrary future content contains no secrets.

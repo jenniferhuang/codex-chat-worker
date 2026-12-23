@@ -1,0 +1,60 @@
+name: prerelease
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: prerelease-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify version and release notes
+        run: |
+          python - <<'PY'
+          import os, pathlib, tomllib
+          version = tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version']
+          tag = os.environ['RELEASE_TAG']
+          assert tag == 'v' + version, 'Tag must match package version'
+          assert pathlib.Path('docs/releases', tag + '.md').is_file(), 'Release notes are required'
+          PY
+      - run: python -m pip install build
+      - run: python -m unittest discover -s tests -v
+      - run: python tools/check_repository.py
+      - run: python -m build
+      - run: python -m pip install dist/*.whl
+      - name: Smoke test installed wheel
+        working-directory: ${{ runner.temp }}
+        run: chat-worker demo
+      - name: Create artifact checksums
+        run: |
+          cd dist
+          sha256sum *.whl *.tar.gz > SHA256SUMS
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$RELEASE_TAG — preview" \
+            --notes-file "docs/releases/$RELEASE_TAG.md" \
+            --prerelease --latest=false

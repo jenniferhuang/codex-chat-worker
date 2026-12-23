@@ -1,4 +1,4 @@
-"""Trusted local configuration. Credentials are environment references only."""
+"""Trusted local configuration with references to private credentials."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +32,8 @@ class Config:
     client_id_env: str = "RC_CLIENT_ID"
     client_secret_env: str = "RC_CLIENT_SECRET"
     jwt_env: str = "RC_JWT"
+    credentials_file: Path | None = None
+    credentials_jwt_label: str = ""
     codex_executable: str = "codex"
     agent_timeout: int = 180
     hook_command: tuple[str, ...] = ()
@@ -63,6 +65,11 @@ class Config:
         for name in (self.client_id_env, self.client_secret_env, self.jwt_env):
             if not isinstance(name, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,100}", name):
                 raise WorkerError("invalid_environment_reference")
+        if (self.credentials_file is not None and not isinstance(self.credentials_file, Path)
+                or not isinstance(self.credentials_jwt_label, str)
+                or len(self.credentials_jwt_label) > 200 or "\x00" in self.credentials_jwt_label
+                or (self.credentials_file is None) != (not self.credentials_jwt_label)):
+            raise WorkerError("invalid_credential_source_reference")
         if not isinstance(self.trigger_text, str) or len(self.trigger_text) > 100:
             raise WorkerError("invalid_question_trigger")
         if not isinstance(self.codex_executable, str) or not self.codex_executable:
@@ -82,7 +89,7 @@ def load_config(path):
         mapping = {
             "worker": {key: key for key in ("provider", "tenant", "own_user_id", "conversation_ids", "state_dir", "delivery_enabled", "poll_seconds", "page_size", "max_pages", "context_messages", "context_chars", "watch_seconds", "max_job_attempts", "trigger_text")},
             "approval": {key: key for key in ("mode", "ttl_seconds", "auto_conversation_ids", "auto_sender_ids")},
-            "ringcentral": {key: key for key in ("server", "client_id_env", "client_secret_env", "jwt_env")},
+            "ringcentral": {key: key for key in ("server", "client_id_env", "client_secret_env", "jwt_env", "credentials_file", "credentials_jwt_label")},
             "agent": {"executable": "codex_executable", "timeout_seconds": "agent_timeout"},
             "hooks": {"command": "hook_command", "timeout_seconds": "hook_timeout"},
         }
@@ -102,6 +109,11 @@ def load_config(path):
         if not state.is_absolute():
             state = Path(path).expanduser().resolve().parent / state
         values["state_dir"] = state
+        if "credentials_file" in values:
+            source = Path(values["credentials_file"]).expanduser()
+            if not source.is_absolute():
+                source = Path(path).expanduser().resolve().parent / source
+            values["credentials_file"] = source
         return Config(**values).validate()
     except WorkerError:
         raise
