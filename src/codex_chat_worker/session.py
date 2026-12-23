@@ -15,6 +15,7 @@ import time
 
 from .hooks import deliver_hooks
 from .models import WorkerError, canonical
+from .provider_http import ProviderHTTPError
 from .security import minimal_environment, process_lock
 
 
@@ -87,6 +88,12 @@ class SessionInbox:
             raise WorkerError("state_session_binding_mismatch")
         self.db.executescript(SCHEMA)
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in self.db.execute("PRAGMA table_info(session_recovery)")}
+            for name, definition in (("last_attempt", "REAL NOT NULL DEFAULT 0"),
+                                     ("error_detail", "TEXT NOT NULL DEFAULT '{}'")):
+                if name not in columns:
+                    self.db.execute("ALTER TABLE session_recovery ADD COLUMN " + name + " " + definition)
             self.set("thread_id", config.session_thread_id)
             if self.get("activated_at") is None:
                 self.set("activated_at", clock())
@@ -94,6 +101,14 @@ class SessionInbox:
             for cid in config.conversation_ids:
                 scope.setdefault(cid, clock())
             self.set("scope_since", scope)
+            if not self.get("permission_policy_v1"):
+                # Old rows lack provider detail. Preserve that uncertainty while
+                # stopping an existing backlog of inaccessible discovered chats.
+                for row in self.db.execute("SELECT conversation FROM session_recovery WHERE error='provider_http_403'").fetchall():
+                    if row[0] not in config.conversation_ids:
+                        self.db.execute("UPDATE session_recovery SET next_retry=MAX(next_retry,?) WHERE conversation=?",
+                                        (clock() + 86400, row[0]))
+                self.set("permission_policy_v1", True)
 
     def get(self, key, default=None):
         raw = self.store.meta("session." + key)
@@ -113,6 +128,7 @@ class SessionInbox:
             return False
         eid = hashlib.sha256((self.cfg.session_thread_id + "\0" + cid + "\0" + post["message_id"]).encode()).hexdigest()[:32]
         source = {key: post[key] for key in ("conversation_id", "message_id", "sender_id", "text", "created_at", "thread_id")}
+        source.update(parent_post_id=post.get("parent_post_id", ""), is_parent=post.get("is_parent", False))
         source["text"] = self.guard.redact(source["text"])
         source.update(transport=transport, matched_by=[key for key, yes in
                       (("selected_chat", selected), ("direct_mention", mentioned)) if yes])
@@ -217,7 +233,10 @@ class SessionInbox:
                     raise WorkerError("provider_discovery_pagination_stalled")
             except WorkerError as error:
                 failures = discovery.get("failures", 0) + 1
-                discovery.update(failures=failures, next_retry=self.clock() + min(3600, 300 * 2 ** min(failures - 1, 4)))
+                retry = self.clock() + min(3600, 300 * 2 ** min(failures - 1, 4))
+                if isinstance(error, ProviderHTTPError) and error.status == 429 and error.retry_at:
+                    retry = max(self.clock() + 1, error.retry_at)
+                discovery.update(failures=failures, next_retry=retry)
                 with self.db:
                     self.set("discovery", discovery)
                     self.set("last_discovery_error", str(error))
@@ -230,10 +249,17 @@ class SessionInbox:
                     self.set("discovery", discovery)
                     self.set("last_discovery_error", None)
                 return True
-        row = self.db.execute("SELECT * FROM session_recovery WHERE next_retry<=? ORDER BY next_retry,rowid LIMIT 1",
-                              (self.clock(),)).fetchone()
+        ready = self.db.execute("SELECT rowid,* FROM session_recovery WHERE next_retry<=?", (self.clock(),)).fetchall()
+        # Selected chats first; age new jobs by creation rather than zero, so
+        # newly discovered work cannot indefinitely displace expired retries.
+        row = min(ready, key=lambda r: (r["conversation"] not in self.cfg.conversation_ids,
+                                       r["last_attempt"] or r["until_time"],
+                                       r["next_retry"], r["rowid"]), default=None)
         if not row:
             return False
+        with self.db:
+            self.db.execute("UPDATE session_recovery SET last_attempt=? WHERE conversation=?",
+                            (self.clock(), row["conversation"]))
         try:
             records, token = adapter.posts_page(row["conversation"], row["token"], 100)
             posts = [adapter.normalize(p, row["conversation"]) for p in records]
@@ -244,10 +270,17 @@ class SessionInbox:
                 raise WorkerError("provider_recovery_pagination_stalled")
             complete = not token or bool(posts and min(p["created_at"] for p in posts) <= row["since"])
         except WorkerError as error:
-            delay = max(300 if str(error) == "provider_http_403" else 60, min(3600, 60 * 2 ** min(row["failures"], 6)))
+            delay = min(3600, 60 * 2 ** min(row["failures"], 6))
+            if str(error) == "provider_http_403":
+                delay = (min(3600, 300 * 2 ** min(row["failures"], 4))
+                         if row["conversation"] in self.cfg.conversation_ids else 86400)
+            if isinstance(error, ProviderHTTPError) and error.status == 429:
+                delay = max(1, error.retry_at - self.clock()) if error.retry_at else 60
+            detail = error.details() if isinstance(error, ProviderHTTPError) else {}
             with self.db:
-                self.db.execute("UPDATE session_recovery SET failures=failures+1,next_retry=?,error=?,token=? WHERE conversation=?",
-                                (self.clock() + delay, str(error), "" if str(error) == "provider_http_400" else row["token"], row["conversation"]))
+                self.db.execute("UPDATE session_recovery SET failures=failures+1,next_retry=?,error=?,token=?,error_detail=? WHERE conversation=?",
+                                (self.clock() + delay, str(error), "" if str(error) == "provider_http_400" else row["token"],
+                                 canonical(detail), row["conversation"]))
             if str(error) == "provider_http_429":
                 raise
             return True
@@ -255,7 +288,7 @@ class SessionInbox:
             if complete:
                 self.db.execute("DELETE FROM session_recovery WHERE conversation=?", (row["conversation"],))
             else:
-                self.db.execute("UPDATE session_recovery SET token=?,failures=0,error='',next_retry=? WHERE conversation=?",
+                self.db.execute("UPDATE session_recovery SET token=?,failures=0,error='',error_detail='{}',next_retry=? WHERE conversation=?",
                                 (token, self.clock() + 12, row["conversation"]))
         return True
 
@@ -267,8 +300,8 @@ class SessionInbox:
                 "last_discovery_error": self.get("last_discovery_error"),
                 "events": dict(self.db.execute("SELECT status,COUNT(*) FROM session_inbox GROUP BY status")),
                 "recovery_pending": self.db.execute("SELECT COUNT(*) FROM session_recovery").fetchone()[0],
-                "coverage_errors": [dict(r) for r in self.db.execute(
-                    "SELECT conversation,failures,next_retry,error FROM session_recovery WHERE failures>0")]}
+                "coverage_errors": [{**dict(r), "error_detail": json.loads(r["error_detail"])} for r in self.db.execute(
+                    "SELECT conversation,failures,next_retry,error,last_attempt,error_detail FROM session_recovery WHERE failures>0")]}
 
     def import_legacy(self, path, previous_scope):
         if self.db.execute("SELECT COUNT(*) FROM session_inbox").fetchone()[0] or self.get("legacy_imported"):
@@ -305,7 +338,7 @@ class SessionInbox:
                 tables = {r[0] for r in legacy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if "recovery" in tables:
                     for row in legacy.execute("SELECT * FROM recovery"):
-                        self.db.execute("INSERT INTO session_recovery VALUES (?,?,?,?,?,?,?)",
+                        self.db.execute("INSERT INTO session_recovery(conversation,since,until_time,token,failures,next_retry,error) VALUES (?,?,?,?,?,?,?)",
                                         (row["chat_id"], timestamp(row["since"]), self.clock(), row["page_token"],
                                          row["failures"], row["next_retry"], "legacy_recovery_failure" if row["failures"] else ""))
                 discovery = meta.get("discovery") or {}
@@ -351,7 +384,8 @@ def run_session(inbox, adapter):
                 next_rest = time.monotonic() + 12
             except WorkerError as error:
                 update(last_recovery_error=str(error))
-                next_rest = time.monotonic() + (120 if str(error) == "provider_http_429" else 60)
+                wait = max(1, error.retry_at - time.time()) if isinstance(error, ProviderHTTPError) and error.retry_at else 60
+                next_rest = time.monotonic() + wait
 
     def confirmed():
         inbox.begin_recovery()

@@ -10,6 +10,7 @@ import uuid
 from zoneinfo import ZoneInfo
 
 from .models import WorkerError
+from .provider_http import ProviderHTTPError
 from .ringcentral import provider_id
 
 
@@ -149,6 +150,9 @@ class RingCentralSessionAdapter:
         thread = raw.get("threadId") or ""
         if thread:
             provider_id(thread)
+        parent = raw.get("parentPostId") or ""
+        if parent:
+            provider_id(parent)
         mentions = raw.get("mentions") or []
         if not isinstance(mentions, list):
             raise WorkerError("invalid_provider_mentions")
@@ -158,7 +162,8 @@ class RingCentralSessionAdapter:
             r"!\[:Person\]\(" + re.escape(self.cfg.own_user_id) + r"\)", raw.get("text", "")))
         return {"message_id": message.id, "conversation_id": message.conversation_id,
                 "sender_id": message.sender_id, "created_at": message.created_at,
-                "text": message.text, "thread_id": thread, "directly_mentioned": mentioned,
+                "text": message.text, "thread_id": thread, "parent_post_id": parent,
+                "is_parent": raw.get("isParent") is True, "directly_mentioned": mentioned,
                 "added": raw.get("eventType", "PostAdded") == "PostAdded"}
 
     def page(self, path, token="", count=100):
@@ -177,6 +182,17 @@ class RingCentralSessionAdapter:
 
     def posts_page(self, conversation, token="", count=100):
         return self.page("/team-messaging/v1/chats/" + quote(provider_id(conversation), safe="") + "/posts", token, count)
+
+    def thread_posts_page(self, conversation, thread, token="", count=50):
+        return self.page("/team-messaging/v1/chats/" + quote(provider_id(conversation), safe="")
+                         + "/threads/" + quote(provider_id(thread), safe="") + "/posts", token, count)
+
+    def get_post(self, conversation, message):
+        value = self.chat.api("GET", "/team-messaging/v1/chats/" + quote(provider_id(conversation), safe="")
+                              + "/posts/" + quote(provider_id(message), safe=""))
+        if str(value.get("id")) != message:
+            raise WorkerError("provider_message_mismatch")
+        return value
 
     def conversations_page(self, token=""):
         raw, next_token = self.page("/team-messaging/v1/chats", token, 250)
@@ -197,7 +213,7 @@ class RingCentralSessionAdapter:
     def context(self, source):
         self.name_lookups = 0
         cid, anchor = source["conversation_id"], source["created_at"]
-        warnings, records, tokens = set(), {}, set()
+        warnings, records, tokens, errors = set(), {}, set(), []
         scope, title = "unavailable", self.cfg.session_conversation_names.get(cid, "Chat " + cid)
         selected, count, token, boundary, pages = [], 0, "", False, 0
         try:
@@ -207,18 +223,42 @@ class RingCentralSessionAdapter:
             title = self.cfg.session_conversation_names.get(cid) or chat.get("name") or title
             direct = str(chat.get("type", "")).casefold() == "direct"
             thread = source.get("thread_id", "")
-            scope = "direct_chat" if direct else ("thread" if thread else "chat")
+            scope = "thread" if thread else ("direct_chat" if direct else "chat")
+            parent = source.get("parent_post_id") or (source["message_id"] if source.get("is_parent") else "")
+
+            def include(value):
+                post = self.normalize(value, cid)
+                if post is None or post["message_id"] == source["message_id"] or post["created_at"] >= anchor:
+                    return
+                if scope == "thread" and post["thread_id"] != thread and post["message_id"] != parent:
+                    return
+                if scope == "chat" and post["thread_id"]:
+                    return
+                records.setdefault(post["message_id"], post)
+
             for pages in range(1, self.cfg.session_context_max_pages + 1):
-                raw, next_token = self.posts_page(cid, token, 50)
+                raw, next_token = (self.thread_posts_page(cid, thread, token, 50) if scope == "thread"
+                                   else self.posts_page(cid, token, 50))
                 for value in raw:
-                    post = self.normalize(value, cid)
-                    if post is None or post["message_id"] == source["message_id"] or post["created_at"] >= anchor:
-                        continue
-                    if scope == "thread" and post["thread_id"] != thread and post["message_id"] != thread:
-                        continue
-                    if scope == "chat" and post["thread_id"]:
-                        continue
-                    records.setdefault(post["message_id"], post)
+                    if scope == "thread" and value.get("threadId") == thread and value.get("parentPostId"):
+                        candidate = provider_id(value["parentPostId"])
+                        if parent and parent != candidate:
+                            raise WorkerError("provider_thread_parent_mismatch")
+                        parent = candidate
+                    include(value)
+                # Replies and their parent are separate resources. Only add the
+                # parent at the end, never across an unknown pagination gap.
+                if scope == "thread" and not next_token:
+                    if not parent:
+                        original = self.get_post(cid, source["message_id"])
+                        if original.get("threadId") != thread:
+                            raise WorkerError("provider_thread_mismatch")
+                        parent = original.get("parentPostId") or (source["message_id"] if original.get("isParent") else "")
+                    if parent and parent != source["message_id"] and parent not in records:
+                        root = self.get_post(cid, parent)
+                        if root.get("threadId") not in (None, "", thread):
+                            raise WorkerError("provider_thread_mismatch")
+                        include(root)
                 selected, count = select_rounds(list(records.values()), self.cfg.own_user_id, self.cfg.session_context_rounds)
                 oldest = min(records.values(), key=lambda p: (p["created_at"], p["message_id"])) if records else None
                 boundary = not next_token or bool(selected and oldest and selected[0] != oldest)
@@ -230,6 +270,8 @@ class RingCentralSessionAdapter:
                 tokens.add(token)
         except WorkerError as error:
             warnings.add(str(error))
+            if isinstance(error, ProviderHTTPError):
+                errors.append(error.details())
         # A leftmost turn at an unknown page boundary may be incomplete.
         if not boundary and selected and count:
             selected, count = select_rounds(selected, self.cfg.own_user_id, max(0, count - 1)) if count > 1 else ([], 0)
@@ -259,7 +301,8 @@ class RingCentralSessionAdapter:
                 "conversation_name": display_name(self.guard.redact(str(title))), "chat_url": self.link(cid),
                 "scope": scope, "display_timezone": self.cfg.session_display_timezone,
                 "requested_rounds": self.cfg.session_context_rounds, "returned_rounds": count,
-                "status": status, "warnings": sorted(warnings), "pages": pages, "messages": messages}
+                "status": status, "warnings": sorted(warnings), "request_errors": errors,
+                "pages": pages, "messages": messages}
 
     def stream(self, accept, confirmed, heartbeat, maintenance, stopped):
         try:

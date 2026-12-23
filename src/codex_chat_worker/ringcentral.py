@@ -1,6 +1,7 @@
 """Original text-only adapter using RingCentral's public Team Messaging REST API."""
 
 import base64
+from dataclasses import dataclass, field
 from datetime import datetime
 import json
 import math
@@ -12,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .credential_source import load_credentials
 from .models import Message, WorkerError
+from .provider_http import ProviderState, request_kind
 
 
 def provider_id(value):
@@ -25,6 +27,17 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+@dataclass
+class HTTPResult:
+    status: int
+    value: object
+    headers: dict = field(default_factory=dict)
+
+    def __iter__(self):
+        # Preserve compatibility with small two-value test/custom transports.
+        return iter((self.status, self.value))
+
+
 class HTTPTransport:
     def __init__(self):
         self.opener = build_opener(NoRedirect())
@@ -36,20 +49,36 @@ class HTTPTransport:
                 body = response.read(2_000_001)
                 if len(body) > 2_000_000:
                     raise WorkerError("provider_response_too_large")
-                return response.status, json.loads(body)
+                return HTTPResult(response.status, json.loads(body), dict(response.headers))
         except HTTPError as error:
-            status = error.code
-            error.close()
-            return status, None
+            with error:
+                try:
+                    body = error.read(2_000_001)
+                    value = json.loads(body) if len(body) <= 2_000_000 else None
+                except (OSError, ValueError, UnicodeError):
+                    value = None
+                return HTTPResult(error.code, value, dict(error.headers or {}))
         except (OSError, URLError, ValueError):
             raise WorkerError("provider_transport_or_json_error") from None
 
 
 class RingCentralAdapter:
-    def __init__(self, config, guard, transport=None, clock=time.monotonic):
+    def __init__(self, config, guard, transport=None, clock=time.monotonic, wall_clock=time.time):
         self.cfg = config.validate()
         self.guard, self.transport, self.clock = guard, transport or HTTPTransport(), clock
         self.token, self.expires = "", 0
+        self.wall_clock, self.state = wall_clock, ProviderState()
+
+    def attach_store(self, store):
+        self.state = ProviderState(store.db)
+
+    def _request(self, method, path, headers, data=None, auth=False):
+        kind = request_kind(method, path)
+        self.state.check(kind, self.wall_clock())
+        response = self.transport.request(method, self.cfg.server + path, headers, data)
+        status, value = response
+        failure = self.state.observe(kind, status, value, getattr(response, "headers", {}), self.wall_clock(), auth)
+        return status, value, failure
 
     def check_environment(self):
         credentials = load_credentials(self.cfg)
@@ -62,11 +91,11 @@ class RingCentralAdapter:
         client_id, secret, assertion = credentials.client_id, credentials.client_secret, credentials.jwt
         basic = base64.b64encode((client_id + ":" + secret).encode()).decode()
         self.guard.add(basic)
-        status, value = self.transport.request("POST", self.cfg.server + "/restapi/oauth/token",
+        status, value, failure = self._request("POST", "/restapi/oauth/token",
             {"Authorization": "Basic " + basic, "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-            urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion}).encode())
+            urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion}).encode(), auth=True)
         if status != 200:
-            raise WorkerError("provider_auth_http_" + str(status))
+            raise failure or WorkerError("provider_auth_http_" + str(status))
         try:
             token = value["access_token"]
             lifetime = float(value["expires_in"])
@@ -78,11 +107,12 @@ class RingCentralAdapter:
         self.guard.add(token)
 
     def api(self, method, path, payload=None, allow_missing=False):
+        self.state.check(request_kind(method, path), self.wall_clock())
         if not self.token or self.clock() >= self.expires:
             self.authenticate()
         body = json.dumps(payload).encode() if payload is not None else None
         for attempt in range(2 if method == "GET" else 1):
-            status, value = self.transport.request(method, self.cfg.server + path,
+            status, value, failure = self._request(method, path,
                 {"Authorization": "Bearer " + self.token, "Accept": "application/json", "Content-Type": "application/json"}, body)
             if 200 <= status < 300:
                 if not isinstance(value, dict):
@@ -93,7 +123,7 @@ class RingCentralAdapter:
             if status == 401 and method == "GET" and attempt == 0:
                 self.authenticate()
                 continue
-            raise WorkerError("provider_http_" + str(status))
+            raise failure or WorkerError("provider_http_" + str(status))
 
     def identity(self):
         return provider_id(self.api("GET", "/team-messaging/v1/persons/~").get("id"))

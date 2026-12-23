@@ -112,13 +112,14 @@ def main(argv=None):
                     return 0
             binding = {"provider": cfg.provider, "server": cfg.server, "tenant": cfg.tenant, "own_user_id": cfg.own_user_id}
             store = Store(cfg.state_dir, binding)
+            chat.attach_store(store)
             command = (sys.executable, "-m", "codex_chat_worker", "--config", str(Path(args.config).expanduser().resolve()))
             inbox = SessionInbox(cfg, store, guard, command)
             adapter = RingCentralSessionAdapter(chat, store)
             if args.command == "session-run":
                 run_session(inbox, adapter)
             elif args.command == "session-status":
-                display(inbox.status())
+                display({**inbox.status(), "provider_http": chat.state.status(time.time())})
             elif args.command == "session-show":
                 # Deduplication needs no remote body or name lookup. Only the
                 # context command exposes source text, after backend rendering.
@@ -146,6 +147,7 @@ def main(argv=None):
             return 0
         binding = {"provider": cfg.provider, "server": cfg.server, "tenant": cfg.tenant, "own_user_id": cfg.own_user_id}
         store = Store(cfg.state_dir, binding)
+        chat.attach_store(store)
         worker = Worker(cfg, store, chat, agent, guard)
         if args.command in {"bootstrap", "run", "dispatch"}:
             run_locked(args, cfg, worker, store)

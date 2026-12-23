@@ -95,22 +95,49 @@ time. A user sending their own test message must have another person reply.
 
 The receiver confirms its subscription, sends heartbeats, reconnects with jitter,
 renews its socket, and uses bounded REST pages to recover gaps. Each conversation
-has its own retry state; 403 retains the cursor and backs off without stopping
-healthy conversations. Discovery does not reset that backoff. Permission failures
+has its own retry state. A discovered, unselected chat returning 403 retains its
+cursor and waits 24 hours before another access check. Selected chats use an
+exponential retry delay starting at five minutes, capped at one hour. Selected
+chat recovery has priority; other jobs are ordered by their oldest attempt so
+new discovery work cannot continually displace expired retries. Discovery and
+reconnects do not reset a permission backoff. Existing unclassified 403 backlog
+rows receive the same 24-hour delay on migration. Permission failures
 in chat discovery have a separate retry delay and do not stop selected-chat replay.
 Conversation-level permission failures
 remain visible in `session-status`. Readable history is the access test: a missing
 member entry alone does not cause a Team to be skipped. Account-wide mention
 recovery still depends on visible chats, accessible history, paging, and rate limits;
-it is not a promise of complete coverage across inaccessible conversations.
+it is not a promise of complete coverage across inaccessible conversations. A
+`CHT-012` provider code means team membership is required; the worker never joins
+a team automatically. REST replay currently reads ordinary chat posts. Replies
+inside threads that were missed while the receiver was offline are a separate
+recovery limitation; live thread events are still received through the socket.
+
+Provider responses retain only fixed request categories, HTTP status, safe error
+codes, and retry deadlines in diagnostics. Raw provider error descriptions are
+not logged. `session-status` separates historical errors from active rate
+cooldowns. HTTP 429 honors `Retry-After` (seconds or HTTP date), falling back to
+`X-Rate-Limit-Window` or 60 seconds. A successful response with zero remaining
+quota also starts a cooldown. The account-bound SQLite state shares these
+deadlines between the receiver and local context readers. Learned rate groups
+can continue independently; requests whose group is unknown wait conservatively.
+Other applications or profiles using the same provider quota are not coordinated
+by this local database and can still cause rate limits. No read is retried in a
+tight loop, and a REST cooldown does not close an already subscribed WebSocket.
 
 Context defaults to two rounds and accepts 2–5. A round is an own-speaker turn
 followed by a peer turn, grouping consecutive messages on each side and retaining
-a trailing own turn. Group context stays in the triggering thread; top-level events
+a trailing own turn. Thread context reads the dedicated
+`GET /team-messaging/v1/chats/{chatId}/threads/{threadId}/posts` endpoint. The
+parent post has a separate ID, supplied by `parentPostId`, and is read separately
+after exhausting reply pages; it is never joined across an unknown page gap.
+This avoids treating the thread ID as a post ID or expecting replies from the
+ordinary chat-post list. Group context stays in the triggering thread; top-level events
 use top-level history. Direct chats use surrounding messages. Context excludes
 the trigger and later timestamps, deduplicates, and respects message/character
 limits plus 1–5 history pages (default three). A partial left boundary is not counted
-as a complete round. The result reports actual rounds, limitations, name lookup
+as a complete round. A short thread can correctly return zero complete rounds
+and still include its parent post. The result reports actual rounds, limitations, name lookup
 failures, and configured IANA timezone.
 
 The status-only command exposes no message body and performs no service reads.

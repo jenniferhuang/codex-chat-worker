@@ -16,6 +16,7 @@ import support  # noqa: F401
 from codex_chat_worker.config import Config, load_config
 from codex_chat_worker.cli import main
 from codex_chat_worker.models import WorkerError
+from codex_chat_worker.provider_http import ProviderHTTPError
 from codex_chat_worker.ringcentral import RingCentralAdapter
 from codex_chat_worker.ringcentral_session import (
     NAME_FAILURE_TTL, NAME_LOOKUP_LIMIT, NAME_TTL, RingCentralSessionAdapter,
@@ -281,7 +282,9 @@ class SessionTests(unittest.TestCase):
         rows = [post("root", "own", 110), post("reply", created=120, threadId="root"),
                 post("other", "own", 130, threadId="other-root"), post("top", created=140)]
         self.adapter.posts_page = lambda *args: (rows, "")
-        context = self.adapter.context(self.adapter.normalize(post(threadId="root")))
+        self.adapter.thread_posts_page = lambda *args: ([dict(rows[1], parentPostId="root")], "")
+        self.adapter.get_post = lambda cid, pid: rows[0]
+        context = self.adapter.context(self.adapter.normalize(post(threadId="root", parentPostId="root")))
         self.assertEqual([p["message_id"] for p in context["messages"]], ["root", "reply"])
         self.assertEqual(context["returned_rounds"], 1)
         context = self.adapter.context(self.adapter.normalize(post()))
@@ -443,6 +446,106 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(result["source"]["text"], "Hi @Example")
         self.assertNotIn("![:Person]", output.getvalue())
         self.assertEqual(self.inbox.show(self.eid())["status"], "pending")
+
+    def test_realistic_thread_endpoint_two_rounds_separate_parent_and_pagination(self):
+        calls = []
+        root = post("parent-post", "own", 110, threadId="thread-key", isParent=True)
+        def api(method, path):
+            calls.append((method, path))
+            if path == "/team-messaging/v1/chats/chat":
+                return {"id": "chat", "type": "Team"}
+            if path == "/team-messaging/v1/chats/chat/posts/parent-post":
+                return root
+            if path.startswith("/team-messaging/v1/chats/chat/threads/thread-key/posts?"):
+                rows = ([post("peer-1", created=120, threadId="thread-key", parentPostId="parent-post")]
+                        if "pageToken=older" in path else
+                        [post("peer-2", created=140, threadId="thread-key", parentPostId="parent-post"),
+                         post("own-2", "own", 130, threadId="thread-key", parentPostId="parent-post")])
+                return {"records": rows, "navigation": {} if "pageToken=older" in path else {"prevPageToken": "older"}}
+            self.fail("Unexpected request: " + path)
+        self.adapter.chat.api = api
+        self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
+        result = self.adapter.context(self.adapter.normalize(post(threadId="thread-key", parentPostId="parent-post")))
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["returned_rounds"], 2)
+        self.assertEqual(result["pages"], 2)
+        self.assertEqual([p["message_id"] for p in result["messages"]], ["parent-post", "peer-1", "own-2", "peer-2"])
+        self.assertFalse(any(path.startswith("/team-messaging/v1/chats/chat/posts?") for _, path in calls))
+
+    def test_short_thread_keeps_parent_and_honestly_reports_zero_complete_rounds(self):
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team"}
+        self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
+        self.adapter.thread_posts_page = lambda *args: ([post(threadId="thread-key", parentPostId="parent-post")], "")
+        self.adapter.get_post = lambda cid, pid: post("parent-post", "own", 110, threadId="thread-key", isParent=True)
+        result = self.adapter.context(self.adapter.normalize(post(threadId="thread-key")))
+        self.assertEqual((result["returned_rounds"], result["status"]), (0, "insufficient_history"))
+        self.assertEqual([p["message_id"] for p in result["messages"]], ["parent-post"])
+
+    def test_incomplete_thread_page_does_not_bridge_parent_across_unknown_history(self):
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team"}
+        self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
+        self.adapter.cfg = replace(self.cfg, session_context_max_pages=1)
+        self.adapter.thread_posts_page = lambda *args: ([post("peer-2", created=140, threadId="thread-key", parentPostId="root")], "older")
+        self.adapter.get_post = lambda *args: self.fail("Must not fetch the root across an unknown gap")
+        result = self.adapter.context(self.adapter.normalize(post(threadId="thread-key", parentPostId="root")))
+        self.assertEqual((result["returned_rounds"], result["status"]), (0, "retrieval_limit"))
+
+    def test_membership_error_quarantine_survives_restart_and_selected_chat_has_priority(self):
+        self.inbox.schedule("public-team", 100)
+        self.inbox.schedule("chat", 100)
+        calls = []
+        class Replay:
+            normalize = self.adapter.normalize
+            def posts_page(_, cid, token, count):
+                calls.append(cid)
+                if cid == "public-team":
+                    raise ProviderHTTPError(403, "get_chat_posts", "CHT-012")
+                return [], ""
+        self.inbox.recover_one(Replay())
+        self.inbox.recover_one(Replay())
+        self.assertEqual(calls, ["chat", "public-team"])
+        failure = self.inbox.status()["coverage_errors"][0]
+        self.assertEqual(failure["error_detail"]["reason"], "team_membership_required")
+        self.assertEqual(failure["next_retry"], self.now + 86400)
+        reopened = SessionInbox(self.cfg, self.store, self.guard, self.command, clock=lambda: self.now)
+        reopened.schedule("public-team", 90, reset=True)
+        self.assertFalse(reopened.recover_one(Replay()))
+
+    def test_expired_retry_precedes_newly_discovered_unattempted_chat(self):
+        self.inbox.schedule("older-public-team", 100)
+        self.store.db.execute("UPDATE session_recovery SET last_attempt=100,next_retry=120,failures=1")
+        self.now += 100
+        self.inbox.schedule("newly-discovered-team", 100)
+        calls = []
+        class Replay:
+            def posts_page(_, cid, *args):
+                calls.append(cid)
+                return [], ""
+        self.inbox.recover_one(Replay())
+        self.assertEqual(calls, ["older-public-team"])
+
+    def test_selected_permission_retry_doubles_from_five_minutes_to_one_hour(self):
+        self.inbox.schedule("chat", 100)
+        class Replay:
+            def posts_page(_, *args):
+                raise ProviderHTTPError(403, "get_chat_posts", "CHT-012")
+        for delay in (300, 600, 1200, 2400, 3600, 3600):
+            self.inbox.recover_one(Replay())
+            failure = self.inbox.status()["coverage_errors"][0]
+            self.assertEqual(failure["next_retry"], self.now + delay)
+            self.now += delay
+
+    def test_rate_limit_recovery_uses_provider_deadline_and_retains_cursor(self):
+        self.inbox.schedule("chat", 100)
+        self.store.db.execute("UPDATE session_recovery SET token='older'")
+        class Replay:
+            def posts_page(_, *args):
+                raise ProviderHTTPError(429, "get_chat_posts", "CMN-301", retry_at=145)
+        with self.assertRaisesRegex(WorkerError, "provider_http_429"):
+            self.inbox.recover_one(Replay())
+        failure = self.inbox.status()["coverage_errors"][0]
+        self.assertEqual(failure["next_retry"], 145)
+        self.assertEqual(self.store.db.execute("SELECT token FROM session_recovery").fetchone()[0], "older")
 
     def test_history_limit_does_not_claim_partial_left_turn_is_complete(self):
         self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
