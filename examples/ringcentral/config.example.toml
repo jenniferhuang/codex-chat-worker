@@ -29,7 +29,12 @@ server = "https://platform.ringcentral.com"
 # credentials_jwt_label = "example-bot"
 
 [agent]
+# Separate operator-installed dependency; see docs/codex-runtime.md.
+# Use an absolute executable path for a supervised background worker.
 executable = "codex"
+# Exact starting baseline. Change this deliberately when replacing/upgrading Codex.
+# Use "" to accept any version that passes the required capability checks.
+expected_version = "0.180.0"
 timeout_seconds = 180
 
 [hooks]

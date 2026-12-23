@@ -50,7 +50,7 @@ flowchart TB
 
 Chat messages are untrusted data. They cannot choose a process command, change configuration, approve a draft, select an arbitrary destination, or install a hook. Communication credentials remain in the worker. The agent receives a minimized environment and a bounded JSON context, and returns data rather than a send command.
 
-For Codex, the first adapter uses `codex exec` with a read-only sandbox, no interactive tool approval, an ephemeral session, a temporary working directory, ignored user configuration, and a JSON output schema. It requires a compatible CLI build and fails its capability check otherwise. Codex authentication is an operator setup concern; no auth file belongs in this repository.
+For Codex, the first adapter uses `codex exec` with a read-only sandbox, no interactive tool approval, an ephemeral session, a temporary working directory, ignored user configuration, and a JSON output schema. It requires a compatible CLI build and fails its capability check otherwise. The current source resolves the configured executable, reads its version, enforces an optional exact pin, and uses the checked path for drafting. Codex remains a separately installed dependency; see [runtime selection and upgrades](codex-runtime.md). Codex authentication is an operator setup concern; no auth file belongs in this repository.
 
 A sandbox is one defense. Use a dedicated OS account or container with appropriately limited filesystem access for sensitive deployments. Ignoring user configuration prevents this invocation from inheriting unrelated user-configured integrations; operators must still review the installed Codex runtime and its execution environment.
 

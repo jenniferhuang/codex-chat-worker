@@ -3,12 +3,18 @@
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import signal
 import subprocess
 import tempfile
 
 from .models import AgentResult, WorkerError, canonical
 from .security import minimal_environment
+
+
+CODEX_BASELINE_VERSION = "0.180.0"
+VERSION_OUTPUT = re.compile(r"codex-cli ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)")
 
 
 SCHEMA = {
@@ -40,20 +46,43 @@ class CodexAgent:
     REQUIRED_FLAGS = ("--sandbox", "--ephemeral", "--ignore-user-config", "--ignore-rules",
                       "--output-schema", "--output-last-message", "--skip-git-repo-check")
 
-    def __init__(self, executable="codex", timeout=180):
+    def __init__(self, executable="codex", timeout=180, expected_version=""):
         self.executable, self.timeout = executable, timeout
+        self.expected_version = expected_version
+        self.resolved_executable = None
         self.checked = False
 
     def check(self):
+        self.checked = False
+        self.resolved_executable = None
+        env = minimal_environment(codex=True)
         try:
-            result = subprocess.run([self.executable, "exec", "--help"], stdin=subprocess.DEVNULL,
+            located = shutil.which(os.path.expanduser(self.executable), path=env.get("PATH", os.defpath))
+            if not located:
+                raise WorkerError("codex_executable_not_found")
+            resolved = str(Path(located).resolve(strict=True))
+            version = subprocess.run([resolved, "--version"], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
+                                     env=env, check=False)
+            match = VERSION_OUTPUT.fullmatch(version.stdout.decode("utf-8", "replace").strip())
+            if version.returncode or not match:
+                raise WorkerError("codex_version_check_failed")
+            actual_version = match.group(1)
+            if self.expected_version and actual_version != self.expected_version:
+                raise WorkerError("codex_version_mismatch")
+            result = subprocess.run([resolved, "exec", "--help"], stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
-                                    env=minimal_environment(codex=True), check=False)
+                                    env=env, check=False)
         except (OSError, subprocess.TimeoutExpired):
             raise WorkerError("codex_capability_check_failed") from None
         if result.returncode or any(flag not in result.stdout.decode("utf-8", "replace") for flag in self.REQUIRED_FLAGS):
             raise WorkerError("codex_required_flags_unavailable")
+        self.resolved_executable = resolved
         self.checked = True
+        return {"configured_executable": self.executable, "resolved_executable": resolved,
+                "version": actual_version, "expected_version": self.expected_version or None,
+                "version_policy": "exact" if self.expected_version else "capabilities",
+                "baseline_version": CODEX_BASELINE_VERSION, "required_flags": "compatible"}
 
     def generate(self, question, context):
         if not self.checked:
@@ -72,7 +101,7 @@ class CodexAgent:
             root = Path(directory)
             schema, output = root / "schema.json", root / "result.json"
             schema.write_text(canonical(SCHEMA), encoding="utf-8")
-            argv = [self.executable, "exec", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config",
+            argv = [self.resolved_executable, "exec", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config",
                     "--ignore-rules", "--skip-git-repo-check", "--color", "never", "--cd", str(root),
                     "--output-schema", str(schema), "--output-last-message", str(output),
                     "-c", 'approval_policy="never"', "-"]

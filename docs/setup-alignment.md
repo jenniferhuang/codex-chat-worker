@@ -20,7 +20,7 @@ The public package does not currently implement account-wide direct mention disc
 2. Create a private package profile outside Git. Copy scope and identity settings only. Use a new state directory; databases from the two implementations are incompatible.
 3. Set approval mode to draft and delivery_enabled to false. Leave the package receiver inactive while the existing receiver owns the scope.
 4. Reference the existing credential source as described in [RingCentral setup](ringcentral.md), or inject environment variables. Do not copy credentials into the checkout.
-5. Run doctor. It validates local configuration, credential presence, and Codex flags without contacting RingCentral or invoking a model. It does not establish live authentication or model-account compatibility.
+5. Run doctor. It validates local configuration, credential presence, and Codex flags without contacting RingCentral or invoking a model. The current source also reports the selected/resolved executable and version and supports an optional exact pin; use `agent-info` to inspect that selection without messaging credentials. These additions are pending release and are not in v0.1.0. Follow the [runtime guide](codex-runtime.md). Local checks do not establish live authentication or model-account compatibility.
 6. Before a migration, close the feature gaps you depend on, test with a dedicated conversation, then stop the old receiver and deliberately bootstrap the replacement. Check the first real incoming event and its draft. Keep sending disabled until review is complete.
 
 Do not claim alignment based solely on matching chat IDs: receive transport, direct mention coverage, session routing, and activation boundaries also need to agree.
