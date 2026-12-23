@@ -17,7 +17,9 @@ from codex_chat_worker.config import Config, load_config
 from codex_chat_worker.cli import main
 from codex_chat_worker.models import WorkerError
 from codex_chat_worker.ringcentral import RingCentralAdapter
-from codex_chat_worker.ringcentral_session import RingCentralSessionAdapter
+from codex_chat_worker.ringcentral_session import (
+    NAME_FAILURE_TTL, NAME_LOOKUP_LIMIT, NAME_TTL, RingCentralSessionAdapter,
+)
 from codex_chat_worker.security import SecretGuard
 from codex_chat_worker.session import SessionInbox, check_queue
 from codex_chat_worker.store import Store
@@ -284,6 +286,163 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(context["returned_rounds"], 1)
         context = self.adapter.context(self.adapter.normalize(post()))
         self.assertEqual([p["message_id"] for p in context["messages"]], ["root", "top"])
+
+    def test_backend_renders_hi_cc_quotes_and_history_without_altering_inbox(self):
+        self.adapter.names = {"peer": "Example Sender", "own": "Example Worker"}
+        calls = []
+        def api(method, path):
+            self.assertEqual(method, "GET")
+            calls.append(path)
+            identifier = path.rsplit("/", 1)[1]
+            if "/persons/" in path:
+                return {"id": identifier, "firstName": "Example", "lastName": identifier.title()}
+            return {"id": identifier, "type": "Team", "name": "Example Group"}
+        self.adapter.chat.api = api
+        text = "Hi ![:Person](alice)\ncc: ![:Person](bob), ![:Person](alice)\n> ![:Team](team) wrote\n> ![:Person](bob)"
+        self.accept(dict(post(), text=text))
+        source = self.inbox.show(self.eid())["source"]
+        history = dict(post("older", created=120), text="cc: ![:Person](alice) ![:Person](own)")
+        self.adapter.posts_page = lambda *args: ([history], "")
+        with patch.object(self.adapter.chat, "send", side_effect=AssertionError("send forbidden")):
+            result = self.adapter.context(source)
+        self.assertEqual(result["source"]["text"],
+                         "Hi @Example Alice\ncc: @Example Bob, @Example Alice\n> @Example Group wrote\n> @Example Bob")
+        self.assertEqual(result["messages"][0]["text"], "cc: @Example Alice @Example Worker")
+        self.assertEqual(calls.count("/team-messaging/v1/persons/alice"), 1)
+        self.assertEqual(calls.count("/team-messaging/v1/persons/bob"), 1)
+        self.assertEqual(self.inbox.show(self.eid())["source"]["text"], text)
+        for field in ("message_id", "conversation_id", "sender_id", "created_at", "thread_id"):
+            self.assertEqual(result["source"][field], source[field])
+
+    def test_person_cache_survives_adapter_and_store_reopen_then_expires(self):
+        self.adapter = RingCentralSessionAdapter(self.adapter.chat, self.store, lambda: self.now)
+        with patch.object(self.adapter.chat, "api", return_value={"id": "alice", "firstName": "Example"}) as api:
+            self.assertEqual(self.adapter._mentions("![:Person](alice)", set()), "@Example")
+            reopened = Store(self.cfg.state_dir)
+            self.addCleanup(reopened.close)
+            other = RingCentralSessionAdapter(self.adapter.chat, reopened, lambda: self.now)
+            self.assertEqual(other._mentions("![:Person](alice)", set()), "@Example")
+            self.assertEqual(api.call_count, 1)
+            self.now += NAME_TTL + 1
+            other._mentions("![:Person](alice)", set())
+            self.assertEqual(api.call_count, 2)
+
+    def test_name_failure_cache_warns_and_recovers_after_short_ttl(self):
+        self.adapter = RingCentralSessionAdapter(self.adapter.chat, self.store, lambda: self.now)
+        with patch.object(self.adapter.chat, "api", side_effect=WorkerError("provider_http_403")) as api:
+            warnings = set()
+            self.assertEqual(self.adapter._mentions("![:Person](alice) ![:Person](alice)", warnings),
+                             "@Person alice @Person alice")
+            other = RingCentralSessionAdapter(self.adapter.chat, self.store, lambda: self.now)
+            other._mentions("![:Person](alice)", warnings)
+            self.assertEqual(api.call_count, 1)
+            self.assertIn("person_lookup_failed", warnings)
+        self.now += NAME_FAILURE_TTL + 1
+        with patch.object(self.adapter.chat, "api", return_value={"id": "alice", "firstName": "Recovered"}):
+            warnings = set()
+            self.assertEqual(other._mentions("![:Person](alice)", warnings), "@Recovered")
+            self.assertEqual(warnings, set())
+
+    def test_name_lookup_rate_limit_stops_more_requests_across_invocations(self):
+        self.adapter = RingCentralSessionAdapter(self.adapter.chat, self.store, lambda: self.now)
+        with patch.object(self.adapter.chat, "api", side_effect=WorkerError("provider_http_429")) as api:
+            warnings = set()
+            self.adapter._mentions("![:Person](alice) ![:Person](bob) ![:Team](team)", warnings)
+            self.assertEqual(api.call_count, 1)
+            other = RingCentralSessionAdapter(self.adapter.chat, self.store, lambda: self.now)
+            other._mentions("![:Person](carol)", warnings)
+            self.assertEqual(api.call_count, 1)
+            self.assertIn("name_lookup_rate_limited", warnings)
+            self.now += NAME_FAILURE_TTL + 1
+            other._mentions("![:Person](carol)", warnings)
+            self.assertEqual(api.call_count, 2)
+
+    def test_name_lookups_bounded_and_cached_names_still_resolve_after_limit(self):
+        self.adapter.names = {"known": "Configured Person"}
+        def api(method, path):
+            return {"id": path.rsplit("/", 1)[1], "firstName": "Example"}
+        with patch.object(self.adapter.chat, "api", side_effect=api) as request:
+            warnings = set()
+            rendered = self.adapter._mentions(" ".join(f"![:Person](p{i})" for i in range(NAME_LOOKUP_LIMIT + 10)), warnings)
+            self.assertEqual(request.call_count, NAME_LOOKUP_LIMIT)
+            self.assertNotIn("![:Person]", rendered)
+            self.assertIn("name_lookup_limit", warnings)
+            self.assertEqual(self.adapter._mentions("![:Person](known) ![:Person](p0)", warnings),
+                             "@Configured Person @Example")
+
+    def test_invalid_mentions_and_mismatched_names_do_not_escape_api_scope(self):
+        with patch.object(self.adapter.chat, "api", side_effect=AssertionError("network forbidden")):
+            warnings = set()
+            rendered = self.adapter._mentions("![:Person](../outside) ![:Team](..) ![:Person]() ![:Person](unterminated", warnings)
+            self.assertNotIn("![:", rendered)
+            self.assertIn("invalid_provider_mention", warnings)
+        for value in ({"id": "wrong", "firstName": "Wrong Person"}, {"id": "alice"},
+                      {"id": "alice", "firstName": ["Invalid"]}, {"id": "alice", "firstName": "\u202e"}):
+            adapter = RingCentralSessionAdapter(self.adapter.chat)
+            with patch.object(adapter.chat, "api", return_value=value):
+                warnings = set()
+                self.assertEqual(adapter._mentions("![:Person](alice)", warnings), "@Person alice")
+                self.assertIn("person_lookup_failed", warnings)
+
+    def test_names_are_redacted_single_line_and_markdown_safe(self):
+        value = {"id": "alice", "firstName": "Example\n\u202e![image](https://example.invalid) <img> synthetic-private-value"}
+        with patch.object(self.adapter.chat, "api", return_value=value):
+            rendered = self.adapter._mentions("Hi ![:Person](alice)", set())
+        self.assertNotIn("\n", rendered)
+        self.assertNotIn("\u202e", rendered)
+        self.assertNotIn("synthetic-private-value", rendered)
+        self.assertIn(r"\!\[image\]\(https://example.invalid\)", rendered)
+        self.assertIn("&lt;img&gt;", rendered)
+        self.adapter.names = {"configured": "Example [name]"}
+        self.assertEqual(self.adapter._mentions("![:Person](configured)", set()), r"@Example \[name\]")
+
+    def test_rendered_history_stays_inside_character_budget(self):
+        self.adapter.cfg = replace(self.cfg, context_chars=1000)
+        self.adapter.names = {"own": "Example Worker", "peer": "Example Sender", "alice": "A" * 200}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.posts_page = lambda *args: ([post("own-1", "own", 110),
+            dict(post("peer-1", created=120), text="![:Person](alice) " * 6)], "")
+        result = self.adapter.context(self.adapter.normalize(post()))
+        self.assertEqual(result["messages"], [])
+        self.assertEqual(result["returned_rounds"], 0)
+        self.assertIn("context_size_limit", result["warnings"])
+
+    def test_source_mentions_render_even_when_history_fails(self):
+        self.adapter.names = {"peer": "Example Sender", "alice": "Example Alice"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        with patch.object(self.adapter, "posts_page", side_effect=WorkerError("provider_http_403")):
+            result = self.adapter.context(self.adapter.normalize(dict(post(), text="Hi ![:Person](alice)")))
+        self.assertEqual(result["source"]["text"], "Hi @Example Alice")
+        self.assertEqual(result["status"], "partial_error")
+        self.assertIn("provider_http_403", result["warnings"])
+
+    def test_session_show_is_status_only_and_context_cli_renders_before_output(self):
+        self.accept(dict(post(), text="Hi ![:Person](alice)"))
+        environment = {"RC_CLIENT_ID": "example-client", "RC_CLIENT_SECRET": "example-secret", "RC_JWT": "example-jwt"}
+        with patch("codex_chat_worker.cli.load_config", return_value=self.cfg), patch.dict(os.environ, environment), \
+                patch.object(RingCentralAdapter, "api", side_effect=AssertionError("network forbidden")), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--config", "example-private.toml", "session-show", self.eid()]), 0)
+        status = json.loads(output.getvalue())
+        self.assertEqual(status["status"], "pending")
+        self.assertNotIn("source", status)
+        self.assertNotIn("![:Person]", output.getvalue())
+        def api(_, method, path):
+            self.assertEqual(method, "GET")
+            identifier = path.rsplit("/", 1)[1]
+            if identifier == "~":
+                return {"id": "own"}
+            return {"id": identifier, "firstName": "Example", "name": "Example Chat", "type": "Direct"}
+        with patch("codex_chat_worker.cli.load_config", return_value=self.cfg), patch.dict(os.environ, environment), \
+                patch.object(RingCentralAdapter, "api", api), \
+                patch.object(RingCentralSessionAdapter, "posts_page", return_value=([], "")), \
+                patch.object(RingCentralAdapter, "send", side_effect=AssertionError("send forbidden")), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--config", "example-private.toml", "session-context", self.eid()]), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["source"]["text"], "Hi @Example")
+        self.assertNotIn("![:Person]", output.getvalue())
+        self.assertEqual(self.inbox.show(self.eid())["status"], "pending")
 
     def test_history_limit_does_not_claim_partial_left_turn_is_complete(self):
         self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}

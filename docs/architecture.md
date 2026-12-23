@@ -57,8 +57,11 @@ A sandbox is one defense. Use a dedicated OS account or container with appropria
 ## Processing and consistency
 
 The optional [existing-session receiver](desktop-session.md) uses a separate
-draft-only inbox and queues trusted local event notices. The session reads source
-and context locally and acknowledges only after showing a draft. Its queue states
+draft-only inbox and queues trusted local event notices. The session checks local
+status without reading a body, then reads source and context through the backend
+renderer. The RingCentral adapter resolves Person/Team mentions using bounded,
+cached metadata reads before text reaches the agent. Original redacted source
+markup stays in the private inbox. The session acknowledges only after showing a draft. Its queue states
 are separate from publication approval. The numbered steps below describe the
 default isolated-agent and approval/outbox workflow.
 

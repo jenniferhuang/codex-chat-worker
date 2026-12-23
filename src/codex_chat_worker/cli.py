@@ -114,13 +114,17 @@ def main(argv=None):
             store = Store(cfg.state_dir, binding)
             command = (sys.executable, "-m", "codex_chat_worker", "--config", str(Path(args.config).expanduser().resolve()))
             inbox = SessionInbox(cfg, store, guard, command)
-            adapter = RingCentralSessionAdapter(chat)
+            adapter = RingCentralSessionAdapter(chat, store)
             if args.command == "session-run":
                 run_session(inbox, adapter)
             elif args.command == "session-status":
                 display(inbox.status())
             elif args.command == "session-show":
-                display(inbox.show(args.id))
+                # Deduplication needs no remote body or name lookup. Only the
+                # context command exposes source text, after backend rendering.
+                value = inbox.show(args.id)
+                display({key: value[key] for key in ("id", "status", "attempts", "next_retry",
+                                                    "queue_status", "resume_status", "drafted_at")})
             elif args.command == "session-context":
                 if adapter.identity() != cfg.own_user_id:
                     raise WorkerError("provider_identity_mismatch")

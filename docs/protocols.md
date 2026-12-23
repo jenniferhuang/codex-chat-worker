@@ -65,6 +65,14 @@ Do not treat an incoming notification webhook as a general-purpose receive-and-r
 
 Polling and the optional [session WebSocket receiver](desktop-session.md) are implemented here. There is no public webhook listener. Future verified webhook receivers should run behind a deployment-controlled HTTPS ingress. A generic HTTP forwarder does not replace provider-specific verification.
 
+For the session receiver, local status checks return delivery metadata only.
+Context responses contain backend-rendered Person/Team mentions in source and
+history, preserving message IDs, timestamps, and scope. Name resolution uses
+authenticated GET requests to fixed person/chat endpoints with validated IDs,
+account-bound TTL caches, bounded lookup counts, and readable ID fallbacks.
+Names and rendered bodies remain untrusted external data. No service message
+write is part of this rendering path.
+
 ## Native agent protocols
 
 | Agent interface | Intended use | Status |

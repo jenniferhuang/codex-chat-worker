@@ -54,10 +54,11 @@ sequenceDiagram
     Receiver->>Inbox: Normalize, redact, deduplicate, commit
     Receiver->>Queue: Fixed instruction + local event ID
     Queue-->>Session: Queue notice and request resume
-    Session->>Inbox: session-show: read source and status
+    Session->>Inbox: session-show: read local status only
     Session->>Receiver: session-context: bounded service reads
-    Receiver->>Service: Read prior messages and speaker names
-    Service-->>Session: Context through local command output
+    Receiver->>Service: Read prior messages and uncached names
+    Receiver->>Receiver: Resolve mentions to safe display names
+    Receiver-->>Session: Rendered source and context through local command output
     Session-->>Session: Display quote, context, and draft
     Session->>Inbox: session-ack: mark drafted locally
 ```
@@ -71,7 +72,8 @@ State resides in `worker.state_dir/worker.sqlite3`, with owner-only directory an
 file permissions. It contains redacted source messages, local delivery states,
 deduplication keys, recovery cursors, account/thread bindings, and metadata events.
 Credentials stay in the operator's credential source; OAuth tokens stay in memory.
-Provider history and names are fetched on demand. Regular expressions and known
+Provider history and uncached names are fetched on demand. Private name-cache
+entries share the existing account-bound database. Regular expressions and known
 credential redaction cannot guarantee removal of every possible secret. The
 target desktop session is an operator-trusted environment, not the isolated
 `codex exec` sandbox. Its own transcript may retain the displayed content.
@@ -110,6 +112,25 @@ the trigger and later timestamps, deduplicates, and respects message/character
 limits plus 1–5 history pages (default three). A partial left boundary is not counted
 as a complete round. The result reports actual rounds, limitations, name lookup
 failures, and configured IANA timezone.
+
+The status-only command exposes no message body and performs no service reads.
+The context command resolves Glip Person and Team mention markup in the source,
+quoted text, Hi/cc lines, and selected history before returning text to Codex.
+Person names use the authenticated person API and Team names use chat metadata.
+The rendered form is plain text such as @Example Person. Names are normalized to
+one line, redacted, and escaped for Markdown/HTML. Existing configured name maps
+take precedence. Stored source text and direct-mention scope matching retain the
+original redacted markup. No model call is used for name resolution.
+
+Successful lookups are cached for 24 hours across CLI invocations. Failures are
+cached for five minutes and remain visible in warnings. Each context request
+makes at most 32 uncached person/Team name lookups shared by source and history.
+Rendered history is checked against the character limit again after expansion.
+A name-lookup HTTP 429 pauses further uncached name requests for five minutes
+across CLI invocations. Unknown names, lookup failures, and lookup limits produce
+readable Person/Team ID fallbacks. Malformed mention markup is neutralized and
+reported without using it as an API path. Provider-returned IDs must match the
+requested IDs. Name-cache records are private local state and belong outside Git.
 
 The session instruction requests **原文**, speaker/local time, a blockquote, chat
 hyperlink, source/event IDs, a collapsed `<details>` context section, and

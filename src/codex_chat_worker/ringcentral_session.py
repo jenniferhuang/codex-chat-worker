@@ -4,12 +4,30 @@ from datetime import datetime
 import json
 import re
 import time
+import unicodedata
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 import uuid
 from zoneinfo import ZoneInfo
 
 from .models import WorkerError
 from .ringcentral import provider_id
+
+
+MENTION = re.compile(r"!\[:(Person|Team)\]\(([^)\r\n]*)\)", re.IGNORECASE)
+NAME_TTL = 24 * 60 * 60
+NAME_FAILURE_TTL = 5 * 60
+NAME_LOOKUP_LIMIT = 32
+
+
+def plain_name(value):
+    return " ".join("".join(" " if unicodedata.category(c).startswith("C") else c for c in value).split())[:200]
+
+
+def display_name(value):
+    """Keep provider names on one line and inert in Markdown/HTML."""
+    value = plain_name(value)
+    value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return re.sub(r"([\\\x60*_{}\[\]()!#|~])", r"\\\1", value)
 
 
 def select_rounds(posts, own, requested):
@@ -26,9 +44,90 @@ def select_rounds(posts, own, requested):
 
 
 class RingCentralSessionAdapter:
-    def __init__(self, adapter):
+    def __init__(self, adapter, store=None, clock=time.time):
         self.chat, self.cfg, self.guard = adapter, adapter.cfg, adapter.guard
         self.names = dict(self.cfg.session_person_names)
+        self.store, self.clock, self.name_cache = store, clock, {}
+        self.name_lookups = 0
+
+    def _cached(self, key):
+        value = self.name_cache.get(key)
+        if value is None and self.store is not None:
+            try:
+                value = json.loads(self.store.meta(key, "null"))
+            except (TypeError, ValueError):
+                value = None
+        if (isinstance(value, dict) and isinstance(value.get("expires_at"), (int, float))
+                and self.clock() < value["expires_at"] <= self.clock() + NAME_TTL
+                and isinstance(value.get("name"), str) and len(value["name"]) <= 200
+                and isinstance(value.get("failed"), bool)):
+            self.name_cache[key] = value
+            return value
+        return None
+
+    def _cache(self, key, name, failed=False):
+        entry = {"name": name, "failed": failed,
+                 "expires_at": self.clock() + (NAME_FAILURE_TTL if failed else NAME_TTL)}
+        self.name_cache[key] = entry
+        if self.store is not None:
+            with self.store.db:
+                self.store.set_meta(key, json.dumps(entry))
+
+    def _name(self, kind, identifier, warnings):
+        try:
+            provider_id(identifier)
+            if identifier in {".", ".."}:
+                raise WorkerError("invalid_provider_identifier")
+        except WorkerError:
+            warnings.add("invalid_provider_mention")
+            return kind + " invalid ID"
+        overrides = self.names if kind == "Person" else self.cfg.session_conversation_names
+        configured = self.guard.redact(plain_name(overrides.get(identifier, "")))
+        if configured:
+            return display_name(configured)
+        key = "session.name." + kind + "." + identifier
+        entry = self._cached(key)
+        if entry is None:
+            if self.name_lookups >= NAME_LOOKUP_LIMIT:
+                warnings.add("name_lookup_limit")
+                return display_name(kind + " " + identifier)
+            # A rate limit stops further name requests across local CLI invocations.
+            cooldown = self._cached("session.name.cooldown")
+            if cooldown is not None:
+                warnings.add("name_lookup_rate_limited")
+                return display_name(kind + " " + identifier)
+            self.name_lookups += 1
+            try:
+                resource = "persons" if kind == "Person" else "chats"
+                value = self.chat.api("GET", "/team-messaging/v1/" + resource + "/" + quote(identifier, safe=""))
+                if str(value.get("id")) != identifier:
+                    raise WorkerError("provider_name_identity_mismatch")
+                parts = [value.get(k) or "" for k in (("firstName", "lastName") if kind == "Person" else ("name",))]
+                if any(not isinstance(part, str) for part in parts):
+                    raise WorkerError("invalid_provider_name")
+                name = self.guard.redact(plain_name(self.guard.redact(" ".join(parts))))
+                if not name:
+                    raise WorkerError("provider_name_unavailable")
+                self._cache(key, name)
+            except WorkerError as error:
+                self._cache(key, "", failed=True)
+                if str(error) == "provider_http_429":
+                    self._cache("session.name.cooldown", "", failed=True)
+                    warnings.add("name_lookup_rate_limited")
+            entry = self.name_cache[key]
+        if entry["failed"]:
+            warnings.add(kind.lower() + "_lookup_failed")
+        return display_name(self.guard.redact(entry["name"] or kind + " " + identifier))
+
+    def _mentions(self, text, warnings):
+        def replace(match):
+            return "@" + self._name(match[1].title(), match[2], warnings)
+        text = MENTION.sub(replace, text)
+        # Malformed mention syntax must not survive as a Markdown image either.
+        text, malformed = re.subn(r"!\[:(Person|Team)\]", r"@\1", text, flags=re.IGNORECASE)
+        if malformed:
+            warnings.add("invalid_provider_mention")
+        return self.guard.redact(text)
 
     def identity(self):
         return self.chat.identity()
@@ -93,18 +192,10 @@ class RingCentralSessionAdapter:
         return records, next_token
 
     def _person(self, person, warnings):
-        if person not in self.names:
-            try:
-                value = self.chat.api("GET", "/team-messaging/v1/persons/" + quote(provider_id(person), safe=""))
-                if str(value.get("id")) != person:
-                    raise WorkerError("provider_person_mismatch")
-                self.names[person] = " ".join(str(value.get(k) or "").strip() for k in ("firstName", "lastName")).strip()
-            except WorkerError:
-                warnings.add("person_lookup_failed")
-                self.names[person] = ""
-        return self.guard.redact(self.names[person] or "Person " + person)
+        return self._name("Person", person, warnings)
 
     def context(self, source):
+        self.name_lookups = 0
         cid, anchor = source["conversation_id"], source["created_at"]
         warnings, records, tokens = set(), {}, set()
         scope, title = "unavailable", self.cfg.session_conversation_names.get(cid, "Chat " + cid)
@@ -142,25 +233,30 @@ class RingCentralSessionAdapter:
         # A leftmost turn at an unknown page boundary may be incomplete.
         if not boundary and selected and count:
             selected, count = select_rounds(selected, self.cfg.own_user_id, max(0, count - 1)) if count > 1 else ([], 0)
-        while selected and (len(selected) > self.cfg.context_messages
-                            or sum(len(p["text"]) for p in selected) > self.cfg.context_chars):
-            warnings.add("context_size_limit")
-            if count > 1:
-                selected, count = select_rounds(selected, self.cfg.own_user_id, count - 1)
-            else:
-                selected, count = [], 0
+        def bounded(posts, rounds):
+            while posts and (len(posts) > self.cfg.context_messages
+                             or sum(len(p["text"]) for p in posts) > self.cfg.context_chars):
+                warnings.add("context_size_limit")
+                posts, rounds = (select_rounds(posts, self.cfg.own_user_id, rounds - 1)
+                                 if rounds > 1 else ([], 0))
+            return posts, rounds
+
+        selected, count = bounded(selected, count)
         zone = ZoneInfo(self.cfg.session_display_timezone)
 
         def display(post):
             return {**post, "sender_name": self._person(post["sender_id"], warnings),
+                    "text": self._mentions(post["text"], warnings),
                     "display_time": datetime.fromtimestamp(post["created_at"], zone).strftime("%Y/%m/%d %H:%M:%S")}
 
         rendered_source, messages = display(source), [display(p) for p in selected]
+        # Expanded names must also respect the history character budget.
+        messages, count = bounded(messages, count)
         status = ("partial_error" if warnings - {"context_size_limit"} else
                   "complete" if count == self.cfg.session_context_rounds and boundary and not warnings else
                   "retrieval_limit" if token or warnings else "insufficient_history")
         return {"source_trust": "untrusted_external_content", "source": rendered_source,
-                "conversation_name": self.guard.redact(str(title))[:200], "chat_url": self.link(cid),
+                "conversation_name": display_name(self.guard.redact(str(title))), "chat_url": self.link(cid),
                 "scope": scope, "display_timezone": self.cfg.session_display_timezone,
                 "requested_rounds": self.cfg.session_context_rounds, "returned_rounds": count,
                 "status": status, "warnings": sorted(warnings), "pages": pages, "messages": messages}
