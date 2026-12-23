@@ -23,7 +23,7 @@ def parser():
     result = argparse.ArgumentParser(description="Native-agent workplace chat bridge")
     result.add_argument("--config", help="Private operator-owned TOML configuration")
     commands = result.add_subparsers(dest="command", required=True)
-    for name in ("demo", "doctor", "bootstrap", "drafts", "dispatch", "watches"):
+    for name in ("demo", "doctor", "agent-info", "bootstrap", "drafts", "dispatch", "watches"):
         commands.add_parser(name)
     run = commands.add_parser("run")
     run.add_argument("--once", action="store_true")
@@ -85,15 +85,19 @@ def main(argv=None):
     store = None
     try:
         cfg = load_config(args.config)
+        agent = CodexAgent(cfg.codex_executable, cfg.agent_timeout, cfg.codex_expected_version)
+        if args.command == "agent-info":
+            display(agent.check())
+            return 0
         guard = SecretGuard(os.environ.get(name, "") for name in (cfg.client_id_env, cfg.client_secret_env, cfg.jwt_env))
         chat = RingCentralAdapter(cfg, guard)
-        agent = CodexAgent(cfg.codex_executable, cfg.agent_timeout)
         # Register file-backed secret values before any local review/output check.
         credentials = chat.check_environment() if cfg.credentials_file is not None else None
         if args.command == "doctor":
             credentials = credentials or chat.check_environment()
-            agent.check()
+            codex = agent.check()
             display({"configuration": "ok", "credentials": "present", "credential_source": credentials.source, "codex_flags": "compatible",
+                     "codex": codex,
                      "mode": cfg.mode, "delivery_enabled": cfg.delivery_enabled,
                      "live_authentication": "not_checked"})
             return 0

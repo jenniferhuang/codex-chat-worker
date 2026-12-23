@@ -35,6 +35,7 @@ class Config:
     credentials_file: Path | None = None
     credentials_jwt_label: str = ""
     codex_executable: str = "codex"
+    codex_expected_version: str = ""
     agent_timeout: int = 180
     hook_command: tuple[str, ...] = ()
     hook_timeout: int = 10
@@ -72,8 +73,14 @@ class Config:
             raise WorkerError("invalid_credential_source_reference")
         if not isinstance(self.trigger_text, str) or len(self.trigger_text) > 100:
             raise WorkerError("invalid_question_trigger")
-        if not isinstance(self.codex_executable, str) or not self.codex_executable:
+        if not isinstance(self.codex_executable, str) or not self.codex_executable.strip() or "\x00" in self.codex_executable:
             raise WorkerError("invalid_agent_executable")
+        if (not isinstance(self.codex_expected_version, str)
+                or len(self.codex_expected_version) > 100
+                or (self.codex_expected_version and not re.fullmatch(
+                    r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?",
+                    self.codex_expected_version))):
+            raise WorkerError("invalid_agent_expected_version")
         if any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in self.hook_command):
             raise WorkerError("invalid_hook_command")
         return self
@@ -90,7 +97,8 @@ def load_config(path):
             "worker": {key: key for key in ("provider", "tenant", "own_user_id", "conversation_ids", "state_dir", "delivery_enabled", "poll_seconds", "page_size", "max_pages", "context_messages", "context_chars", "watch_seconds", "max_job_attempts", "trigger_text")},
             "approval": {key: key for key in ("mode", "ttl_seconds", "auto_conversation_ids", "auto_sender_ids")},
             "ringcentral": {key: key for key in ("server", "client_id_env", "client_secret_env", "jwt_env", "credentials_file", "credentials_jwt_label")},
-            "agent": {"executable": "codex_executable", "timeout_seconds": "agent_timeout"},
+            "agent": {"executable": "codex_executable", "expected_version": "codex_expected_version",
+                      "timeout_seconds": "agent_timeout"},
             "hooks": {"command": "hook_command", "timeout_seconds": "hook_timeout"},
         }
         values = {}

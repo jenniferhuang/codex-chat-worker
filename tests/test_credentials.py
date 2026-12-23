@@ -86,7 +86,7 @@ class CredentialTests(unittest.TestCase):
         state = self.root / "state"
         config.write_text('[worker]\nconversation_ids=["chat"]\nstate_dir="state"\ndelivery_enabled=false\n[approval]\nmode="draft"\n[ringcentral]\ncredentials_file="private.json"\ncredentials_jwt_label="example-bot"\n')
         output, errors = io.StringIO(), io.StringIO()
-        with patch("codex_chat_worker.agents.CodexAgent.check"), \
+        with patch("codex_chat_worker.agents.CodexAgent.check", return_value={"version": "0.180.0"}), \
              patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("network forbidden")), \
              redirect_stdout(output), redirect_stderr(errors):
             self.assertEqual(main(["--config", str(config), "doctor"]), 0)

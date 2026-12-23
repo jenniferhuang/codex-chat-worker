@@ -16,6 +16,8 @@ python3 -m venv ~/.local/share/codex-chat-worker/venv
 
 The final command should print 0.1.1. The demo is offline. No messaging credentials or model account are needed. The package has no third-party runtime dependencies. Codex is a separate executable required for live drafting.
 
+Codex selection and updates are separate from installing or upgrading this Python package. See [Select and upgrade Codex](codex-runtime.md). The current source adds an optional exact CLI version pin, `agent-info`, and path/version details in `doctor`; these additions are pending release and are not included in the v0.1.1 wheel or tagged source. Do not add `expected_version` to a v0.1.1 profile.
+
 Extract the source archive for configuration examples and the full guide:
 
 ~~~bash

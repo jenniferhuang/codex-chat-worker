@@ -47,7 +47,9 @@ Environment variables take precedence for each credential. If all three are pres
 
 ## 2. Prepare Codex
 
-Install and authenticate Codex using the [official CLI guide](https://developers.openai.com/codex/cli/). Use a dedicated agent account/environment for sensitive deployments. The adapter checks the installed CLI for `--sandbox`, `--ephemeral`, `--output-schema`, `--output-last-message`, and `--ignore-user-config`. An incompatible build fails rather than falling back to an unverified desktop queue command.
+Install and authenticate Codex using the [official CLI guide](https://developers.openai.com/codex/cli/). Use a dedicated agent account/environment for sensitive deployments. The adapter checks the installed CLI for `--sandbox`, `--ephemeral`, `--output-schema`, `--output-last-message`, `--ignore-user-config`, `--ignore-rules`, and `--skip-git-repo-check`. An incompatible build fails rather than falling back to an unverified desktop queue command.
+
+The current source example selects `agent.executable` and pins `agent.expected_version` to **0.180.0**. Configure an absolute path for a supervised worker. Use `agent-info` to see the selected and resolved paths, version, and capability result before configuring credentials. Follow [Select and upgrade Codex](codex-runtime.md) for details. The version pin and `agent-info` are pending release; omit `expected_version` when using the published v0.1.1 package.
 
 `CODEX_HOME` may point to a separately prepared operator-controlled authentication directory; it must never be committed. The worker does not copy auth files or pass RingCentral credentials to the agent subprocess.
 
@@ -57,7 +59,7 @@ chat-worker --config ~/.config/codex-chat-worker/config.toml bootstrap
 chat-worker --config ~/.config/codex-chat-worker/config.toml run --once
 ```
 
-`doctor` checks configuration, credential presence (environment or private file), and Codex CLI capabilities. It does not authenticate to RingCentral, invoke a model, or send a message. `bootstrap` authenticates, verifies the expected account, and records recent messages as context without drafting replies.
+`doctor` checks configuration, credential presence (environment or private file), and Codex CLI capabilities. In the current source it also reports the selected path/version and enforces the optional exact version pin. It does not authenticate to RingCentral, invoke a model, or send a message. `bootstrap` authenticates, verifies the expected account, and records recent messages as context without drafting replies.
 
 ## 3. Review a new question
 

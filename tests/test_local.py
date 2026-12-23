@@ -29,6 +29,20 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(cfg.mode, "manual")
         self.assertFalse(cfg.delivery_enabled)
         self.assertTrue(cfg.state_dir.is_absolute())
+        self.assertEqual(cfg.codex_expected_version, "0.180.0")
+
+    def test_agent_version_configuration_and_old_profiles(self):
+        config = self.root / "profile.toml"
+        config.write_text('[worker]\nconversation_ids=["chat"]\n[agent]\nexecutable="custom-codex"\n')
+        self.assertEqual(load_config(config).codex_expected_version, "")
+        with config.open("a") as stream:
+            stream.write('expected_version="0.180.0"\n')
+        cfg = load_config(config)
+        self.assertEqual(cfg.codex_executable, "custom-codex")
+        self.assertEqual(cfg.codex_expected_version, "0.180.0")
+        for invalid in (None, 180, "latest", "0.180.*", "0.180.0; command", "x" * 101):
+            with self.subTest(value=invalid), self.assertRaisesRegex(WorkerError, "invalid_agent_expected_version"):
+                replace(cfg, codex_expected_version=invalid).validate()
 
     def test_unsafe_config_scopes_origins_and_types_rejected(self):
         for changes in ({"mode": "auto"}, {"conversation_ids": ("*",)}, {"server": "https://example.invalid"},
