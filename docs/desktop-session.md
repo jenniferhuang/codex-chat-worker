@@ -193,6 +193,16 @@ presentation use backend code without model calls. Actual folding depends on the
 client renderer. The instruction omits routine acknowledgement footers and generic
 missing-context boilerplate.
 
+RingCentral chat links use the native route `rcapp://l/messages/CHAT_ID`.
+The backend supplies `chat_url` and a complete `chat_link_markdown`, for example
+`[Example Group](rcapp://l/messages/example-chat)`. The session copies that field
+verbatim. The label uses the configured conversation name first, then the provider
+chat name, with `Chat ID` as the fallback when no name is available. Labels are
+redacted, normalized to one line, and escaped for Markdown/HTML. The context heading
+uses the same conversation name. Generating a link performs no navigation or send.
+Opening it requires an installed application registered for `rcapp` and a client
+that permits custom-protocol links. End-to-end opening from Codex is unverified.
+
 Queue acceptance is not proof of a generated draft. `pending`, `queued`,
 `uncertain`, and `drafted` remain distinct. A queue timeout retains the event;
 unacknowledged notices may be retried after 15 minutes. The session checks the

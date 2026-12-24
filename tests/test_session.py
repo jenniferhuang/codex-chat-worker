@@ -102,6 +102,7 @@ class SessionTests(unittest.TestCase):
         self.assertIn(self.eid(), " ".join(captured["argv"]))
         self.assertIn("session-context", " ".join(captured["argv"]))
         self.assertIn("context_markdown verbatim", " ".join(captured["argv"]))
+        self.assertIn("chat_link_markdown verbatim", " ".join(captured["argv"]))
         self.assertNotIn("round count", " ".join(captured["argv"]))
         self.assertNotIn("RC_CLIENT_SECRET", captured["env"])
         self.assertNotIn("OTHER_SECRET", captured["env"])
@@ -435,11 +436,42 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(len(result["messages"]), 4)
         self.assertEqual(result["source"]["sender_name"], "Example Sender")
         self.assertEqual(result["source"]["display_time"], "1970/01/01 08:03:20")
-        self.assertEqual(result["chat_url"], "https://app.ringcentral.com/l/messages/chat")
+        self.assertEqual(result["chat_url"], "rcapp://l/messages/chat")
+        self.assertEqual(result["chat_link_markdown"], "[Chat chat](rcapp://l/messages/chat)")
         self.assertEqual(result["time_range"], {"start": "1970/01/01 08:02:00", "end": "1970/01/01 08:02:30"})
         self.assertEqual(result["timezone_label"], "UTC+8")
         self.assertIn("最近 4 条消息 · Chat chat · 1970/01/01 08:02:00 – 1970/01/01 08:02:30（UTC+8）",
                       result["context_markdown"])
+
+    def test_native_chat_link_uses_backend_chat_name_and_configured_override(self):
+        self.adapter.names = {"peer": "Example Sender"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team", "name": "Example Group"}
+        self.adapter.posts_page = lambda *args: ([], "")
+        with patch.object(self.adapter.chat, "send", side_effect=AssertionError("send forbidden")):
+            result = self.adapter.context(self.adapter.normalize(post()))
+            self.assertEqual(result["chat_link_markdown"], "[Example Group](rcapp://l/messages/chat)")
+            self.assertEqual(result["conversation_name"], "Example Group")
+            self.adapter.cfg = replace(self.cfg, session_conversation_names={"chat": "Example Direct Chat"})
+            result = self.adapter.context(self.adapter.normalize(post()))
+            self.assertEqual(result["chat_link_markdown"], "[Example Direct Chat](rcapp://l/messages/chat)")
+            self.assertIn("Example Direct Chat", result["context_summary"])
+
+    def test_native_chat_link_neutralizes_untrusted_labels_and_validates_id(self):
+        self.adapter.names = {"peer": "Example Sender"}
+        self.adapter.chat.api = lambda *args: {
+            "id": "chat", "type": "Team", "name": "Example\n![image](https://example.invalid) <img> synthetic-private-value"}
+        self.adapter.posts_page = lambda *args: ([], "")
+        result = self.adapter.context(self.adapter.normalize(post()))
+        label = result["conversation_name"]
+        self.assertNotIn("\n", label)
+        self.assertNotIn("synthetic-private-value", label)
+        self.assertIn(r"\!\[image\]\(https://example.invalid\)", label)
+        self.assertIn("&lt;img&gt;", label)
+        self.assertEqual(result["chat_link_markdown"], f"[{label}](rcapp://l/messages/chat)")
+        self.assertEqual(self.adapter.link("example:chat@local"), "rcapp://l/messages/example%3Achat%40local")
+        for invalid in ("", ".", "..", "../outside", "chat?x=y", "chat#fragment", "chat) ", "chat\nnext"):
+            with self.subTest(identifier=invalid), self.assertRaises(WorkerError):
+                self.adapter.link(invalid)
 
     def test_group_thread_and_top_level_isolation(self):
         self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team", "members": []}

@@ -123,7 +123,10 @@ class RingCentralSessionAdapter:
 
     @staticmethod
     def link(conversation):
-        return "https://app.ringcentral.com/l/messages/" + quote(provider_id(conversation), safe="")
+        identifier = provider_id(conversation)
+        if identifier in {".", ".."}:
+            raise WorkerError("invalid_provider_identifier")
+        return "rcapp://l/messages/" + quote(identifier, safe="")
 
     def normalize(self, raw, conversation=None):
         if not isinstance(raw, dict) or raw.get("type", "TextMessage") != "TextMessage":
@@ -297,8 +300,11 @@ class RingCentralSessionAdapter:
                   "complete" if len(messages) == requested and not warnings else
                   "retrieval_limit" if not exhausted or warnings else "insufficient_history")
         presentation = render_context(messages, plain_name(self.guard.redact(str(title))), zone, anchor)
+        conversation_name = display_name(self.guard.redact(str(title)))
+        chat_url = self.link(cid)
         return {"source_trust": "untrusted_external_content", "source": rendered_source,
-                "conversation_name": display_name(self.guard.redact(str(title))), "chat_url": self.link(cid),
+                "conversation_name": conversation_name, "chat_url": chat_url,
+                "chat_link_markdown": f"[{conversation_name}]({chat_url})",
                 "scope": scope, "display_timezone": self.cfg.session_display_timezone,
                 **policy, **presentation,
                 "status": status, "warnings": sorted(warnings), "request_errors": errors,
