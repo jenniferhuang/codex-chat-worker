@@ -45,12 +45,15 @@ class Config:
     session_queue_home: Path | None = None
     session_workdir: Path | None = None
     session_direct_mentions: bool = False
+    session_delivery_interval_seconds: int = 600
+    session_batch_messages: int = 100
     session_context_messages: int = 4
     session_context_older_messages: int = 2
     session_context_max_pages: int = 3
     session_display_timezone: str = "UTC"
     session_person_names: dict[str, str] = field(default_factory=dict)
     session_conversation_names: dict[str, str] = field(default_factory=dict)
+    session_local_alert_senders: dict[str, list[str]] = field(default_factory=dict)
 
     def validate(self):
         if self.provider != "ringcentral" or self.mode not in {"draft", "manual", "auto"}:
@@ -107,7 +110,8 @@ class Config:
                 or "\x00" in self.session_queue_executable
                 or type(self.session_direct_mentions) is not bool):
             raise WorkerError("invalid_session_configuration")
-        for key, lo, hi in (("session_context_messages", 1, 200),
+        for key, lo, hi in (("session_delivery_interval_seconds", 1, 86400), ("session_batch_messages", 1, 100),
+                            ("session_context_messages", 1, 200),
                             ("session_context_older_messages", 1, 200), ("session_context_max_pages", 1, 5)):
             if type(getattr(self, key)) is not int or not lo <= getattr(self, key) <= hi:
                 raise WorkerError("invalid_session_context_limit")
@@ -124,6 +128,14 @@ class Config:
                     or not isinstance(v, str) or len(v) > 200 or any(ord(c) < 32 for c in v)
                     for k, v in mapping.items()):
                 raise WorkerError("invalid_session_name_map")
+        if not isinstance(self.session_local_alert_senders, dict) or any(
+                not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,200}", cid)
+                or not isinstance(senders, list) or not senders
+                or any(not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,200}", sid)
+                       for sid in senders)
+                or len(set(senders)) != len(senders)
+                for cid, senders in self.session_local_alert_senders.items()):
+            raise WorkerError("invalid_session_alert_scope")
         return self
 
 
@@ -143,8 +155,9 @@ def load_config(path):
             "hooks": {"command": "hook_command", "timeout_seconds": "hook_timeout"},
             "session": {name: "session_" + name for name in (
                 "thread_id", "queue_executable", "queue_home", "workdir", "direct_mentions",
+                "delivery_interval_seconds", "batch_messages",
                 "context_messages", "context_older_messages", "context_max_pages",
-                "display_timezone", "person_names", "conversation_names")},
+                "display_timezone", "person_names", "conversation_names", "local_alert_senders")},
         }
         # Accept older private profiles while switching their default to four
         # individual messages. A round count cannot be converted to a post count.

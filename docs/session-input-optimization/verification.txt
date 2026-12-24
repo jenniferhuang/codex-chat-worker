@@ -1,0 +1,37 @@
+Pre-deployment existing-session input optimization verification
+This historical record predates the authorized local deployment. See deployment-verification.json for its outcome.
+All commands run from the isolated checkout.
+No staging, commit, publication, deployment, live configuration change, or receiver restart was performed.
+$ python3 tools/check_repository.py
+Checked 48 files; 0 findings. Values are never printed.
+Exit code 0
+$ git diff --check
+Exit code 0
+$ python3 - <<'PY'
+from pathlib import Path
+import importlib.util
+import subprocess
+root = Path.cwd()
+spec = importlib.util.spec_from_file_location('repository_checker', root / 'tools/check_repository.py')
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+result = subprocess.run(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], capture_output=True, check=True)
+paths = [root / entry.decode() for entry in result.stdout.split(b'\0') if entry]
+findings = checker.check(paths)
+print(f'Checked {len(paths)} tracked and untracked publishable files. Findings {len(findings)}.')
+print('\n'.join(findings))
+raise SystemExit(bool(findings))
+PY
+Checked 58 tracked and untracked publishable files. Findings 0.
+Exit code 0
+$ git -C ../codex-chat-worker status --porcelain=v1
+Exit code 0
+$ git -C ../codex-chat-worker branch --show-current
+main
+Exit code 0
+$ git -C ../codex-chat-worker rev-parse HEAD
+609d277d6c228a76d1fb3450b301f8f3419ced8a
+Exit code 0
+Saved unit test evidence verified. 167 tests passed.
+Saved report links validated by the expanded artifact scan.
+Final saved verification file included in an additional expanded artifact scan.

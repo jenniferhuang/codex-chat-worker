@@ -1,0 +1,111 @@
+{
+  "checked_at_utc": "2026-12-24T10:39:56.597905+00:00",
+  "deployment_kind": "unpublished content-addressed local build",
+  "runtime": "0.1.2-local-batch600-0d493c068bdc",
+  "source_digest": "0d493c068bdcf1e9bba8ddc5814d03830b4f766934d80374405961871176c4da",
+  "wheel_sha256": "14aa83b943921daffa694e8a48e7beb68bcf987a71ef95901b61ef4e46c4f03f",
+  "activation_at_utc": "2026-12-24T10:32:19.224123+00:00",
+  "supervisor": {
+    "kind": "launchd",
+    "old_receiver_stopped": true,
+    "new_pid": 79833,
+    "matching_receiver_count": 1,
+    "connection": "subscribed",
+    "heartbeat_age_seconds": 1.622,
+    "last_error": null,
+    "last_recovery_error": null,
+    "launch_arguments_and_workdir_use_new_runtime": true,
+    "last_discovery_error": null
+  },
+  "configuration": {
+    "delivery_interval_seconds": 600,
+    "batch_messages": 100,
+    "approval_mode": "draft",
+    "delivery_enabled": false,
+    "selected_conversations": 12,
+    "direct_mentions": true,
+    "all_previous_fields_preserved": true,
+    "credentials_reference_preserved": true,
+    "target_session_preserved": true,
+    "optional_local_alert_summary_enabled": false
+  },
+  "migration": {
+    "private_config_and_launchagent_backups": true,
+    "consistent_private_sqlite_backup": true,
+    "integrity_check": "ok",
+    "protected_account_session_activation_scope_metadata_preserved": true,
+    "inbox_rows_unchanged_during_migration": true,
+    "existing_inbox_events": 135,
+    "seeded_conversations": 17,
+    "known_acceptance_deadlines_preserved": true,
+    "uncertain_legacy_completion_seeded_conservatively": 1,
+    "new_batch_tables": 3
+  },
+  "coverage": {
+    "preexisting_errors": [
+      {
+        "scope": "other_visible",
+        "error": "provider_http_403",
+        "count": 165
+      }
+    ],
+    "current_errors": [
+      {
+        "scope": "other_visible",
+        "error": "provider_http_403",
+        "count": 165
+      }
+    ]
+  },
+  "verification_scope": {
+    "natural_live_batches_since_activation": 1,
+    "synthetic_live_inbox_injection": false,
+    "manual_service_message_send_calls": 0,
+    "outbox_publications_observed": 0,
+    "wall_clock_test_evidence": "installed-runtime-verification.json",
+    "actual_live_traffic_cooldown_observed": false,
+    "natural_live_observations": [
+      {
+        "batch_number": 1,
+        "status": "drafted",
+        "member_count": 1,
+        "claimed_at_utc": "2026-12-24T10:32:43.286035+00:00",
+        "accepted_at_utc": "2026-12-24T10:32:44.014149+00:00",
+        "seconds_from_inbox_acceptance_to_queue_acceptance": 3.229,
+        "seconds_since_predeployment_queue_acceptance": 4620.592,
+        "external_message_bodies_recorded": false
+      }
+    ],
+    "live_batch_member_counts": [
+      1
+    ],
+    "live_batch_states": {
+      "drafted": 1
+    },
+    "live_inbox_event_count": 136,
+    "installed_runtime_tests": {
+      "installed_files_matched": 19,
+      "tests_run": 20,
+      "tests_passed": true,
+      "synthetic_data_only": true,
+      "network": "blocked",
+      "wall_clock": {
+        "elapsed_seconds": 600.029,
+        "held_at_599": true,
+        "accepted_batches": 2,
+        "merged_message_ids": [
+          "synthetic-second",
+          "synthetic-near-deadline"
+        ],
+        "restart_preserved_deadline": true,
+        "queue": "mocked",
+        "clock": "actual wall and monotonic clocks"
+      }
+    },
+    "source_unit_tests_passed": 167
+  },
+  "git": {
+    "commit_merge_push_or_public_release_performed": false,
+    "canonical_checkout_unchanged": true
+  }
+}

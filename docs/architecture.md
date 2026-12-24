@@ -57,11 +57,37 @@ A sandbox is one defense. Use a dedicated OS account or container with appropria
 ## Processing and consistency
 
 The optional [existing-session receiver](desktop-session.md) uses a separate
-draft-only inbox and queues trusted local event notices. The session checks local
-status without reading a body, then reads source and context through the backend
-renderer. The RingCentral adapter resolves Person/Team mentions using bounded,
+draft-only inbox and queues short trusted local batch notices. The first batch
+per conversation is eligible immediately. Later batches wait at least 600 seconds
+from the last successful queue acceptance by default. New arrivals do not reset
+the deadline, and conversations have independent persisted deadlines. A
+transaction claims immutable membership, with one active batch per conversation.
+Accepted or uncertain work blocks overlap until locally completed or reconciled.
+A dispatch is persisted before the subprocess, and unknown queue outcomes are
+never replayed automatically. Stopped-receiver reconciliation records an
+operator-verified outcome. Unknown-outcome acknowledgement starts a conservative
+interval, while known acceptance retains its original deadline. The scheduler
+checks about every five seconds, and active drafts or backlogs can delay delivery.
+
+`session-batch-read` checks local delivery state and returns each rendered incoming
+item once with its message/event IDs. Prior context is shared per thread scope,
+anchored before its earliest incoming message and excluding batch members.
+`session-read` remains available for individual events. Completed reads return only local
+status without loading credentials or contacting the provider. Diagnostic
+`session-context` retains its full structured response. The compact reader sends
+history once in the backend Markdown, keeps retrieval errors visible, and returns
+static trusted local instructions separately from untrusted content.
+The RingCentral adapter resolves Person/Team mentions using bounded,
 cached metadata reads before text reaches the agent. Original redacted source
-markup stays in the private inbox. The session acknowledges only after showing a draft. Its queue states
+markup stays in the private inbox. The session acknowledges exact batch members
+only after showing their drafts. It makes no communication-service write.
+An opt-in deterministic classifier can store a summary and pending items for a
+known Pallas template from an exact configured conversation/sender pair. Such
+never-queued events become `summarized` in the same transaction that saves their
+summary. They make no provider or model call, and are inspected locally through
+`session-alerts`. Unknown templates retain ordinary draft routing. The option is
+disabled by default, and automatic display in Codex is unimplemented.
+Its queue states
 are separate from publication approval. The numbered steps below describe the
 default isolated-agent and approval/outbox workflow.
 

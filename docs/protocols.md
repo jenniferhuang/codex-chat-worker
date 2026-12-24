@@ -73,6 +73,101 @@ account-bound TTL caches, bounded lookup counts, and readable ID fallbacks.
 Names and rendered bodies remain untrusted external data. No service message
 write is part of this rendering path.
 
+### Compact existing-session read
+
+The individual-event notice names one `session-read EVENT_ID` command. For `drafted` or
+`summarized` state, it returns only `event_id` and `status` using local state.
+An active read validates the service identity and returns `status = "ready"`
+with these fields.
+
+| Field | Contract |
+| --- | --- |
+| `event_id` | The local event requested by the operator command |
+| `local_instructions` | Static trusted display and safety guidance, independent of external source fields |
+| `source_trust` | Always `untrusted_external_content` |
+| `source` | Rendered `message_id`, `sender_name`, `display_time`, and `text` |
+| `display_timezone` | Configured IANA timezone |
+| `chat_link_markdown` | Backend-rendered named native chat link |
+| `context_markdown` | Complete backend-rendered history section, copied verbatim |
+| `context_status` | Retrieval result, separate from local delivery status |
+| `warnings`, `request_errors` | Material retrieval and rendering limitations |
+| `local_ack_command` | Trusted local argv, constructed outside the source data |
+
+The compact response omits the duplicate structured `messages` array and
+redundant presentation metadata. `session-context` retains that diagnostic
+information for explicit inspection. A concurrent local acknowledgement
+completed during retrieval takes precedence over the ready response. The session
+displays its draft before invoking the returned local ack command. No command
+in this path changes the communication service.
+
+### Per-conversation batch protocol
+
+Ordinary routing queues a short `session-batch-read BATCH_ID` notice. The batch
+ID equals its first local event ID. The first eligible batch is immediate on the
+next scheduler pass. Subsequent batches wait at least
+`session.delivery_interval_seconds` after successful queue acceptance, defaulting
+to 600 seconds. New arrivals do not reset this deadline. Conversations have
+independent persisted timers. The scheduler checks about every five seconds, and
+active work or backlogs can delay a batch.
+
+Membership is claimed under `BEGIN IMMEDIATE` and remains immutable, bounded by
+`session.batch_messages`, default 100 with range 1–100. An active batch prevents
+overlap for its conversation. Later arrivals and overflow remain pending.
+`session-status` includes `batch_states`, `delivery_interval_seconds`, and
+`batch_messages`.
+
+| Field | Ready batch read contract |
+| --- | --- |
+| `batch_id`, `status` | Requested immutable batch ID and `ready` |
+| `local_instructions` | Static trusted formatting, safety, and local acknowledgement guidance |
+| `local_ack_command` | Trusted argv for `session-batch-ack` of the exact member set |
+| `source_trust` | Always `untrusted_external_content` |
+| `chat_link_markdown` | Named native chat link, copied verbatim |
+| `items` | Chronological incoming items with `event_id`, `message_id`, `sender_name`, `display_time`, `text`, and `context_index` |
+| `contexts` | One entry per thread with `thread_id`, timezone, backend `context_markdown`, retrieval status, warnings, and errors |
+
+Each context is anchored before the earliest incoming member of its scope and
+excludes every incoming batch ID. Incoming source text appears once. Name lookup
+limits are shared by history and incoming sources within each scope. Completed
+reads return only `batch_id` and `status = "drafted"` without credentials or
+provider access. Active reads verify identity and recheck completion after
+retrieval. A concurrent partial acknowledgement fails with
+`session_batch_changed_read_again`. A full concurrent acknowledgement returns
+completion only.
+
+`session-batch-ack` atomically marks exact members drafted and is idempotent.
+Individual `session-ack` commands remain valid, completing the batch after all
+members are drafted. Neither command publishes a provider acknowledgement.
+
+Batch states are `pending`, `dispatching`, `queued`, `uncertain`, and `drafted`.
+Dispatching is persisted before the queue subprocess. A launch error or nonzero
+exit retries with exponential backoff capped at 900 seconds. Accepted, timed-out,
+or interrupted dispatches are never automatically replayed. While the receiver
+is stopped, an operator can record a verified queue outcome using
+`session-batch-reconcile ID --delivered` or `--not-delivered`. The process lock
+prevents reconciliation during a live dispatch. This changes local state only.
+An accepted reconciliation starts a conservative cooldown from reconciliation
+time. A negative reconciliation permits a retry of the same members after
+backoff. Local acknowledgement of an unknown outcome also starts a conservative
+cooldown, including when acknowledgement precedes a dispatch timeout. A delayed
+acknowledgement of known acceptance leaves its original deadline unchanged.
+There is no transaction spanning SQLite and the Codex queue.
+
+The inspected queue CLI has no hidden-message flag. Notices are shortened and
+batched, and remain visible in the transcript. Other delivery interfaces have
+not been verified for invisible notifications.
+
+### Optional deterministic alert protocol
+
+An optional `session.local_alert_senders` map binds exact conversation IDs to
+sender IDs. A never-queued event must match both scopes and the complete supported
+Pallas template to take the deterministic local-summary path. It becomes
+`summarized` and produces no queue/resume request. Summary records include
+untrusted source identifiers and links, a Chinese summary, and fixed pending
+items. `session-alerts` exposes these records locally. Unknown formats keep
+normal draft routing. The default map is empty, and this mode has no automatic
+Codex display capability.
+
 ## Native agent protocols
 
 | Agent interface | Intended use | Status |

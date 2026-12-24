@@ -28,9 +28,17 @@ def parser():
         commands.add_parser(name)
     for name in ("session-run", "session-status", "session-inbox", "session-doctor"):
         commands.add_parser(name)
-    for name in ("session-show", "session-context", "session-ack"):
+    for name in ("session-show", "session-context", "session-read", "session-ack",
+                 "session-batch-read", "session-batch-ack"):
         command = commands.add_parser(name)
         command.add_argument("id")
+    alerts = commands.add_parser("session-alerts")
+    alerts.add_argument("--limit", type=int, default=20)
+    reconcile = commands.add_parser("session-batch-reconcile")
+    reconcile.add_argument("id")
+    outcome = reconcile.add_mutually_exclusive_group(required=True)
+    outcome.add_argument("--delivered", action="store_true")
+    outcome.add_argument("--not-delivered", action="store_true")
     run = commands.add_parser("run")
     run.add_argument("--once", action="store_true")
     for name in ("show", "approve", "reject", "redraft", "close-watch"):
@@ -98,10 +106,11 @@ def main(argv=None):
         guard = SecretGuard(os.environ.get(name, "") for name in (cfg.client_id_env, cfg.client_secret_env, cfg.jwt_env))
         chat = RingCentralAdapter(cfg, guard)
         # Register file-backed secret values before any local review/output check.
-        credentials = chat.check_environment() if cfg.credentials_file is not None else None
+        credentials = (chat.check_environment() if cfg.credentials_file is not None
+                       and not args.command.startswith("session-") else None)
         if args.command.startswith("session-"):
             from .ringcentral_session import RingCentralSessionAdapter
-            from .session import SessionInbox, check_queue, run_session
+            from .session import SessionInbox, batch_payload, check_queue, draft_payload, local_instructions, run_session
             if not cfg.session_thread_id:
                 raise WorkerError("session_requires_draft_only")
             if args.command in {"session-run", "session-doctor"}:
@@ -126,16 +135,56 @@ def main(argv=None):
                 value = inbox.show(args.id)
                 display({key: value[key] for key in ("id", "status", "attempts", "next_retry",
                                                     "queue_status", "resume_status", "drafted_at")})
-            elif args.command == "session-context":
+            elif args.command == "session-batch-read":
+                events = inbox.batches.events(args.id)
+                active = [event for event in events if event["status"] != "drafted"]
+                if not active:
+                    display({"batch_id": args.id, "status": "drafted"})
+                    return 0
+                chat.check_environment()
                 if adapter.identity() != cfg.own_user_id:
                     raise WorkerError("provider_identity_mismatch")
-                value = adapter.context(inbox.show(args.id)["source"])
-                display({"event_id": args.id, **value})
+                value = batch_payload(adapter, active)
+                current = [event for event in inbox.batches.events(args.id) if event["status"] != "drafted"]
+                if not current:
+                    display({"batch_id": args.id, "status": "drafted"})
+                    return 0
+                if [event["id"] for event in current] != [event["id"] for event in active]:
+                    raise WorkerError("session_batch_changed_read_again")
+                display({"batch_id": args.id, "status": "ready",
+                         "local_instructions": local_instructions(batch=True),
+                         "local_ack_command": [*command, "session-batch-ack", args.id], **value})
+            elif args.command == "session-batch-ack":
+                display(inbox.batches.ack(args.id))
+            elif args.command == "session-batch-reconcile":
+                display(inbox.batches.reconcile(args.id, args.delivered))
+            elif args.command in {"session-context", "session-read"}:
+                event = inbox.show(args.id)
+                if args.command == "session-read" and event["status"] in {"drafted", "summarized"}:
+                    display({"event_id": args.id, "status": event["status"]})
+                    return 0
+                chat.check_environment()
+                if adapter.identity() != cfg.own_user_id:
+                    raise WorkerError("provider_identity_mismatch")
+                value = adapter.context(event["source"])
+                if args.command == "session-read":
+                    current = inbox.show(args.id)
+                    if current["status"] in {"drafted", "summarized"}:
+                        display({"event_id": args.id, "status": current["status"]})
+                        return 0
+                    display({"event_id": args.id, "status": "ready",
+                             "local_instructions": local_instructions(),
+                             "local_ack_command": [*command, "session-ack", args.id], **draft_payload(value)})
+                else:
+                    display({"event_id": args.id, **value})
             elif args.command == "session-ack":
                 display(inbox.ack(args.id))
             elif args.command == "session-inbox":
                 display([dict(row) for row in store.db.execute(
-                    "SELECT id,status,attempts,queue_status,resume_status FROM session_inbox WHERE status!='drafted' ORDER BY rowid")])
+                    "SELECT id,status,attempts,queue_status,resume_status FROM session_inbox "
+                    "WHERE status NOT IN ('drafted','summarized') ORDER BY rowid")])
+            elif args.command == "session-alerts":
+                display(inbox.alerts(args.limit))
             return 0
         if args.command == "doctor":
             credentials = credentials or chat.check_environment()

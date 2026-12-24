@@ -1,0 +1,22 @@
+{
+  "runtime": "0.1.2-local-batch600-0d493c068bdc",
+  "source_digest": "0d493c068bdcf1e9bba8ddc5814d03830b4f766934d80374405961871176c4da",
+  "installed_files_matched": 19,
+  "synthetic_data_only": true,
+  "network": "blocked",
+  "tests_run": 20,
+  "tests_passed": true,
+  "test_output": "test_ack_during_dispatch_followed_by_timeout_preserves_interval (installed_batch_tests.SessionBatchTests.test_ack_during_dispatch_followed_by_timeout_preserves_interval) ... ok\ntest_active_queued_batch_prevents_overlap_after_deadline (installed_batch_tests.SessionBatchTests.test_active_queued_batch_prevents_overlap_after_deadline) ... ok\ntest_arrival_and_ack_during_dispatch_cannot_start_overlapping_queue (installed_batch_tests.SessionBatchTests.test_arrival_and_ack_during_dispatch_cannot_start_overlapping_queue) ... ok\ntest_batch_configuration_defaults_validation_and_toml (installed_batch_tests.SessionBatchTests.test_batch_configuration_defaults_validation_and_toml) ... ok\ntest_batch_limit_leaves_remaining_messages_for_next_window (installed_batch_tests.SessionBatchTests.test_batch_limit_leaves_remaining_messages_for_next_window) ... ok\ntest_batch_payload_keeps_threads_separate_and_errors_visible (installed_batch_tests.SessionBatchTests.test_batch_payload_keeps_threads_separate_and_errors_visible) ... ok\ntest_batch_read_missing_and_identity_mismatch_fail_closed (installed_batch_tests.SessionBatchTests.test_batch_read_missing_and_identity_mismatch_fail_closed) ... ok\ntest_batch_read_renders_sources_once_and_ack_only_exact_batch (installed_batch_tests.SessionBatchTests.test_batch_read_renders_sources_once_and_ack_only_exact_batch) ... ok\ntest_concurrent_partial_ack_requires_fresh_batch_read (installed_batch_tests.SessionBatchTests.test_concurrent_partial_ack_requires_fresh_batch_read) ... ok\ntest_definite_failure_retries_same_membership_after_backoff (installed_batch_tests.SessionBatchTests.test_definite_failure_retries_same_membership_after_backoff) ... ok\ntest_immediate_then_fixed_ten_minute_windows_without_arrival_reset (installed_batch_tests.SessionBatchTests.test_immediate_then_fixed_ten_minute_windows_without_arrival_reset) ... ok\ntest_interleaved_threads_share_bounded_name_lookups_per_scope (installed_batch_tests.SessionBatchTests.test_interleaved_threads_share_bounded_name_lookups_per_scope) ... ok\ntest_interrupted_dispatch_requires_explicit_reconciliation (installed_batch_tests.SessionBatchTests.test_interrupted_dispatch_requires_explicit_reconciliation) ... ok\ntest_known_acceptance_keeps_original_deadline_after_delayed_ack (installed_batch_tests.SessionBatchTests.test_known_acceptance_keeps_original_deadline_after_delayed_ack) ... ok\ntest_legacy_active_events_block_only_their_chat (installed_batch_tests.SessionBatchTests.test_legacy_active_events_block_only_their_chat) ... ok\ntest_membership_and_ack_are_immutable_and_duplicate_ids_remain_deduplicated (installed_batch_tests.SessionBatchTests.test_membership_and_ack_are_immutable_and_duplicate_ids_remain_deduplicated) ... ok\ntest_new_chat_is_immediate_and_timers_survive_restart (installed_batch_tests.SessionBatchTests.test_new_chat_is_immediate_and_timers_survive_restart) ... ok\ntest_os_error_is_retryable_and_timeout_is_parked_across_restart (installed_batch_tests.SessionBatchTests.test_os_error_is_retryable_and_timeout_is_parked_across_restart) ... ok\ntest_reconcile_delivered_after_crash_and_ack_preserves_cooldown (installed_batch_tests.SessionBatchTests.test_reconcile_delivered_after_crash_and_ack_preserves_cooldown) ... ok\ntest_uncertain_ack_starts_conservative_cooldown_without_replay (installed_batch_tests.SessionBatchTests.test_uncertain_ack_starts_conservative_cooldown_without_replay) ... ok\n\n----------------------------------------------------------------------\nRan 20 tests in 0.537s\n\nOK\n",
+  "wall_clock": {
+    "elapsed_seconds": 600.029,
+    "held_at_599": true,
+    "accepted_batches": 2,
+    "merged_message_ids": [
+      "synthetic-second",
+      "synthetic-near-deadline"
+    ],
+    "restart_preserved_deadline": true,
+    "queue": "mocked",
+    "clock": "actual wall and monotonic clocks"
+  }
+}

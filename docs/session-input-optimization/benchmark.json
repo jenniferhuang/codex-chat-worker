@@ -1,0 +1,574 @@
+{
+  "measurement_scope": "synthetic_protocol_bytes_and_mocked_queue_invocations_only",
+  "baseline_commit": "609d277d6c228a76d1fb3450b301f8f3419ced8a",
+  "baseline_notice_function_sha256": "f6e57bd13fc5ed507e06b5dfb2cc5b97ad96d47e58512d78993b02c993b3df96",
+  "python_version": "3.14.3",
+  "fixtures": "synthetic_only",
+  "network_connections": 0,
+  "service_messages_sent": 0,
+  "notice": {
+    "before": {
+      "characters": 1604,
+      "utf8_bytes": 1618
+    },
+    "after": {
+      "characters": 294,
+      "utf8_bytes": 294
+    },
+    "reduction_percent": {
+      "characters": 81.67,
+      "utf8_bytes": 81.83
+    }
+  },
+  "batch_notice": {
+    "before": {
+      "characters": 1604,
+      "utf8_bytes": 1618
+    },
+    "after": {
+      "characters": 300,
+      "utf8_bytes": 300
+    },
+    "reduction_percent": {
+      "characters": 81.3,
+      "utf8_bytes": 81.46
+    }
+  },
+  "required_command_sequence": {
+    "before": [
+      "session-show",
+      "session-context",
+      "session-ack"
+    ],
+    "single_event_after": [
+      "session-read",
+      "session-ack"
+    ],
+    "batch_after": [
+      "session-batch-read",
+      "session-batch-ack"
+    ],
+    "count_reduction_percent_per_delivery": 33.33
+  },
+  "context_cases": [
+    {
+      "history_messages": 4,
+      "characters_per_history_body": 40,
+      "single_read_response": {
+        "before": {
+          "characters": 3524,
+          "utf8_bytes": 3708
+        },
+        "after": {
+          "characters": 1918,
+          "utf8_bytes": 2034
+        },
+        "reduction_percent": {
+          "characters": 45.57,
+          "utf8_bytes": 45.15
+        }
+      },
+      "notice_and_all_command_responses": {
+        "before": {
+          "characters": 5429,
+          "utf8_bytes": 5627
+        },
+        "after": {
+          "characters": 2322,
+          "utf8_bytes": 2438
+        },
+        "reduction_percent": {
+          "characters": 57.23,
+          "utf8_bytes": 56.67
+        }
+      },
+      "routed_one_member_batch_notice_and_all_command_responses": {
+        "before": {
+          "characters": 5429,
+          "utf8_bytes": 5627
+        },
+        "after": {
+          "characters": 2705,
+          "utf8_bytes": 2821
+        },
+        "reduction_percent": {
+          "characters": 50.17,
+          "utf8_bytes": 49.87
+        }
+      },
+      "history_body_copies": {
+        "before": 2,
+        "after": 1
+      },
+      "baseline_and_current_context_equal": true,
+      "named_native_link_preserved": true,
+      "mocked_provider_gets_per_context_excluding_identity": 2,
+      "provider_writes": 0
+    },
+    {
+      "history_messages": 4,
+      "characters_per_history_body": 200,
+      "single_read_response": {
+        "before": {
+          "characters": 4804,
+          "utf8_bytes": 5756
+        },
+        "after": {
+          "characters": 2558,
+          "utf8_bytes": 3058
+        },
+        "reduction_percent": {
+          "characters": 46.75,
+          "utf8_bytes": 46.87
+        }
+      },
+      "notice_and_all_command_responses": {
+        "before": {
+          "characters": 6709,
+          "utf8_bytes": 7675
+        },
+        "after": {
+          "characters": 2962,
+          "utf8_bytes": 3462
+        },
+        "reduction_percent": {
+          "characters": 55.85,
+          "utf8_bytes": 54.89
+        }
+      },
+      "routed_one_member_batch_notice_and_all_command_responses": {
+        "before": {
+          "characters": 6709,
+          "utf8_bytes": 7675
+        },
+        "after": {
+          "characters": 3345,
+          "utf8_bytes": 3845
+        },
+        "reduction_percent": {
+          "characters": 50.14,
+          "utf8_bytes": 49.9
+        }
+      },
+      "history_body_copies": {
+        "before": 2,
+        "after": 1
+      },
+      "baseline_and_current_context_equal": true,
+      "named_native_link_preserved": true,
+      "mocked_provider_gets_per_context_excluding_identity": 2,
+      "provider_writes": 0
+    },
+    {
+      "history_messages": 4,
+      "characters_per_history_body": 2000,
+      "single_read_response": {
+        "before": {
+          "characters": 19204,
+          "utf8_bytes": 29052
+        },
+        "after": {
+          "characters": 9758,
+          "utf8_bytes": 14706
+        },
+        "reduction_percent": {
+          "characters": 49.19,
+          "utf8_bytes": 49.38
+        }
+      },
+      "notice_and_all_command_responses": {
+        "before": {
+          "characters": 21109,
+          "utf8_bytes": 30971
+        },
+        "after": {
+          "characters": 10162,
+          "utf8_bytes": 15110
+        },
+        "reduction_percent": {
+          "characters": 51.86,
+          "utf8_bytes": 51.21
+        }
+      },
+      "routed_one_member_batch_notice_and_all_command_responses": {
+        "before": {
+          "characters": 21109,
+          "utf8_bytes": 30971
+        },
+        "after": {
+          "characters": 10545,
+          "utf8_bytes": 15493
+        },
+        "reduction_percent": {
+          "characters": 50.05,
+          "utf8_bytes": 49.98
+        }
+      },
+      "history_body_copies": {
+        "before": 2,
+        "after": 1
+      },
+      "baseline_and_current_context_equal": true,
+      "named_native_link_preserved": true,
+      "mocked_provider_gets_per_context_excluding_identity": 2,
+      "provider_writes": 0
+    }
+  ],
+  "batching": {
+    "twenty_same_chat_messages": {
+      "before": {
+        "incoming_messages": 20,
+        "queue_invocations": 20,
+        "all_source_ids_preserved_once": true,
+        "simulated_restarts_at_seconds": [
+          400,
+          800
+        ],
+        "deliveries": [
+          {
+            "at_seconds": 0,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-00"
+            ]
+          },
+          {
+            "at_seconds": 30,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-01"
+            ]
+          },
+          {
+            "at_seconds": 60,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-02"
+            ]
+          },
+          {
+            "at_seconds": 90,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-03"
+            ]
+          },
+          {
+            "at_seconds": 120,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-04"
+            ]
+          },
+          {
+            "at_seconds": 150,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-05"
+            ]
+          },
+          {
+            "at_seconds": 180,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-06"
+            ]
+          },
+          {
+            "at_seconds": 210,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-07"
+            ]
+          },
+          {
+            "at_seconds": 240,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-08"
+            ]
+          },
+          {
+            "at_seconds": 270,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-09"
+            ]
+          },
+          {
+            "at_seconds": 300,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-10"
+            ]
+          },
+          {
+            "at_seconds": 630,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-11"
+            ]
+          },
+          {
+            "at_seconds": 660,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-12"
+            ]
+          },
+          {
+            "at_seconds": 690,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-13"
+            ]
+          },
+          {
+            "at_seconds": 720,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-14"
+            ]
+          },
+          {
+            "at_seconds": 750,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-15"
+            ]
+          },
+          {
+            "at_seconds": 780,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-16"
+            ]
+          },
+          {
+            "at_seconds": 810,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-17"
+            ]
+          },
+          {
+            "at_seconds": 840,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-18"
+            ]
+          },
+          {
+            "at_seconds": 870,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-19"
+            ]
+          }
+        ]
+      },
+      "after": {
+        "incoming_messages": 20,
+        "queue_invocations": 3,
+        "all_source_ids_preserved_once": true,
+        "simulated_restarts_at_seconds": [
+          400,
+          800
+        ],
+        "deliveries": [
+          {
+            "at_seconds": 0,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-00"
+            ]
+          },
+          {
+            "at_seconds": 600,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-01",
+              "example-post-02",
+              "example-post-03",
+              "example-post-04",
+              "example-post-05",
+              "example-post-06",
+              "example-post-07",
+              "example-post-08",
+              "example-post-09",
+              "example-post-10"
+            ]
+          },
+          {
+            "at_seconds": 1200,
+            "chat": "example-chat",
+            "message_ids": [
+              "example-post-11",
+              "example-post-12",
+              "example-post-13",
+              "example-post-14",
+              "example-post-15",
+              "example-post-16",
+              "example-post-17",
+              "example-post-18",
+              "example-post-19"
+            ]
+          }
+        ]
+      },
+      "queue_invocation_reduction_percent": 85.0
+    },
+    "independent_chats": {
+      "before": {
+        "incoming_messages": 7,
+        "queue_invocations": 7,
+        "all_source_ids_preserved_once": true,
+        "simulated_restarts_at_seconds": [
+          400,
+          800
+        ],
+        "deliveries": [
+          {
+            "at_seconds": 0,
+            "chat": "example-chat",
+            "message_ids": [
+              "a1"
+            ]
+          },
+          {
+            "at_seconds": 60,
+            "chat": "example-chat",
+            "message_ids": [
+              "a2"
+            ]
+          },
+          {
+            "at_seconds": 90,
+            "chat": "example-other",
+            "message_ids": [
+              "b1"
+            ]
+          },
+          {
+            "at_seconds": 120,
+            "chat": "example-other",
+            "message_ids": [
+              "b2"
+            ]
+          },
+          {
+            "at_seconds": 599,
+            "chat": "example-chat",
+            "message_ids": [
+              "a3"
+            ]
+          },
+          {
+            "at_seconds": 650,
+            "chat": "example-chat",
+            "message_ids": [
+              "a4"
+            ]
+          },
+          {
+            "at_seconds": 689,
+            "chat": "example-other",
+            "message_ids": [
+              "b3"
+            ]
+          }
+        ]
+      },
+      "after": {
+        "incoming_messages": 7,
+        "queue_invocations": 5,
+        "all_source_ids_preserved_once": true,
+        "simulated_restarts_at_seconds": [
+          400,
+          800
+        ],
+        "deliveries": [
+          {
+            "at_seconds": 0,
+            "chat": "example-chat",
+            "message_ids": [
+              "a1"
+            ]
+          },
+          {
+            "at_seconds": 90,
+            "chat": "example-other",
+            "message_ids": [
+              "b1"
+            ]
+          },
+          {
+            "at_seconds": 600,
+            "chat": "example-chat",
+            "message_ids": [
+              "a2",
+              "a3"
+            ]
+          },
+          {
+            "at_seconds": 690,
+            "chat": "example-other",
+            "message_ids": [
+              "b2",
+              "b3"
+            ]
+          },
+          {
+            "at_seconds": 1200,
+            "chat": "example-chat",
+            "message_ids": [
+              "a4"
+            ]
+          }
+        ]
+      },
+      "queue_invocation_reduction_percent": 28.57
+    }
+  },
+  "alert_batch": {
+    "baseline": {
+      "events_in_independent_chats": 20,
+      "queue_invocations": 20,
+      "durable_local_summaries": 0,
+      "event_states": {
+        "queued": 20
+      },
+      "provider_requests": 0,
+      "provider_writes": 0
+    },
+    "default_current": {
+      "events_in_independent_chats": 20,
+      "queue_invocations": 20,
+      "durable_local_summaries": 0,
+      "event_states": {
+        "queued": 20
+      },
+      "provider_requests": 0,
+      "provider_writes": 0
+    },
+    "opt_in_local_summaries": {
+      "events_in_independent_chats": 20,
+      "queue_invocations": 0,
+      "durable_local_summaries": 20,
+      "event_states": {
+        "summarized": 20
+      },
+      "provider_requests": 0,
+      "provider_writes": 0
+    }
+  },
+  "limitations": [
+    "No model invocation or tokenizer was used",
+    "No real token, cost, model-turn or latency savings measured",
+    "Byte totals include returned local instructions and ack argv, exclude tool envelopes and generated drafts",
+    "Queue invocations represent mocked delivery attempts with simulated immediate local acknowledgement",
+    "Synthetic command paths affect absolute notice size",
+    "Local summaries require operator opt-in and are not displayed automatically in Codex",
+    "No live runtime or configuration was changed"
+  ]
+}

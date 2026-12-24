@@ -24,12 +24,21 @@ queue_executable = "codex"
 # queue_home = "~/.codex"
 # workdir = "~"
 direct_mentions = false
+# First delivery is immediate. Later deliveries wait from the last accepted one.
+delivery_interval_seconds = 600
+# Maximum immutable batch size. Remaining messages wait for the next interval.
+batch_messages = 100
 # If the trigger and latest candidates are all today in display_timezone.
 context_messages = 4
 # Used for an older trigger or when the latest candidates span other dates.
 context_older_messages = 2
 context_max_pages = 3
 display_timezone = "UTC"
+# Opt-in local summaries only. These do not automatically appear in Codex.
+# Replace this empty map with exact private conversation/sender pairs to enable.
+local_alert_senders = {}
+# Example replacement with synthetic identifiers:
+# local_alert_senders = { "example-chat-id" = ["example-bot"] }
 # Optional private display-name overrides. Never commit real names or IDs.
 person_names = {}
 conversation_names = {}

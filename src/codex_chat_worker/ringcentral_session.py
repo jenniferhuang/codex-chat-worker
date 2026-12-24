@@ -201,7 +201,13 @@ class RingCentralSessionAdapter:
     def _person(self, person, warnings):
         return self._name("Person", person, warnings)
 
-    def context(self, source):
+    def render_source(self, post, warnings):
+        zone = ZoneInfo(self.cfg.session_display_timezone)
+        return {**post, "sender_name": self._person(post["sender_id"], warnings),
+                "text": self._mentions(post["text"], warnings),
+                "display_time": datetime.fromtimestamp(post["created_at"], zone).strftime("%Y/%m/%d %H:%M:%S")}
+
+    def context(self, source, exclude_message_ids=()):
         self.name_lookups = 0
         cid, anchor = source["conversation_id"], source["created_at"]
         warnings, records, tokens, errors = set(), {}, set(), []
@@ -231,7 +237,8 @@ class RingCentralSessionAdapter:
 
             def include(value):
                 post = self.normalize(value, cid)
-                if post is None or post["message_id"] == source["message_id"] or post["created_at"] >= anchor:
+                if (post is None or post["message_id"] == source["message_id"]
+                        or post["message_id"] in exclude_message_ids or post["created_at"] >= anchor):
                     return
                 if scope == "thread" and post["thread_id"] != thread and post["message_id"] != parent:
                     return
@@ -288,12 +295,8 @@ class RingCentralSessionAdapter:
         requested = policy["requested_messages"]
         selected = bounded(ordered[-requested:])
 
-        def display(post):
-            return {**post, "sender_name": self._person(post["sender_id"], warnings),
-                    "text": self._mentions(post["text"], warnings),
-                    "display_time": datetime.fromtimestamp(post["created_at"], zone).strftime("%Y/%m/%d %H:%M:%S")}
-
-        rendered_source, messages = display(source), [display(p) for p in selected]
+        rendered_source = self.render_source(source, warnings)
+        messages = [self.render_source(p, warnings) for p in selected]
         # Expanded names must also respect the history character budget.
         messages = bounded(messages)
         status = ("partial_error" if warnings - {"context_size_limit"} else

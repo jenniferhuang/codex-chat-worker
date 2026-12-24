@@ -100,9 +100,8 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn(text, " ".join(captured["argv"]))
         self.assertNotIn("peer", captured["argv"])
         self.assertIn(self.eid(), " ".join(captured["argv"]))
-        self.assertIn("session-context", " ".join(captured["argv"]))
-        self.assertIn("context_markdown verbatim", " ".join(captured["argv"]))
-        self.assertIn("chat_link_markdown verbatim", " ".join(captured["argv"]))
+        self.assertIn("session-batch-read", " ".join(captured["argv"]))
+        self.assertIn("top-level local_instructions only", " ".join(captured["argv"]))
         self.assertNotIn("round count", " ".join(captured["argv"]))
         self.assertNotIn("RC_CLIENT_SECRET", captured["env"])
         self.assertNotIn("OTHER_SECRET", captured["env"])
@@ -110,17 +109,15 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.inbox.show(self.eid())["resume_status"], "warning")
         self.assertFalse(self.inbox.route_one(run))
 
-    def test_queue_timeout_retains_uncertain_and_ack_wins_race(self):
+    def test_queue_timeout_retains_uncertain_without_automatic_replay(self):
         self.accept()
         def timeout(*args, **kwargs):
             raise subprocess.TimeoutExpired("example-queue", 30)
         self.inbox.route_one(timeout)
         self.assertEqual(self.inbox.show(self.eid())["status"], "uncertain")
         self.now += 901
-        def ack_then_return(*args, **kwargs):
-            self.inbox.ack(self.eid())
-            return SimpleNamespace(returncode=0, stderr="")
-        self.inbox.route_one(ack_then_return)
+        self.assertFalse(self.inbox.route_one(lambda *args, **kwargs: self.fail("uncertain replay")))
+        self.inbox.ack(self.eid())
         self.assertEqual(self.inbox.show(self.eid())["status"], "drafted")
 
     def test_permission_backoff_survives_discovery_and_does_not_starve_other_chat(self):

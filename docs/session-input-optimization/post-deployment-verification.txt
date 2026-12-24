@@ -1,0 +1,50 @@
+Post-deployment verification
+Checked at 2026-12-24T10:40:42.868644+00:00
+Runtime 0.1.2-local-batch600-0d493c068bdc
+Existing launchd receiver restarted with one matching process.
+Receiver PID 79833
+Connection subscribed with a fresh heartbeat and no current stream, recovery, or discovery error.
+delivery_interval_seconds = 600
+batch_messages = 100
+approval.mode = draft
+worker.delivery_enabled = false
+Preserved 12 selected conversations, direct mentions, credential reference, destination, and all other config fields.
+LaunchAgent differs only in executable and working directory.
+Existing inbox rows and account, session, activation, and scope metadata preserved during migration.
+SQLite integrity_check passed. Private rollback backups retained.
+17 existing delivery timers seeded without resetting deadlines.
+One natural one-member live batch accepted 3.229 seconds after local inbox acceptance.
+No live same-chat cooldown burst has yet been observed.
+165 pre-existing HTTP 403 recovery errors remain limited to other visible conversations.
+No selected conversation recovery errors.
+No RingCentral sends, edits, reactions, or service acknowledgements performed by this work.
+No synthetic events injected into the live inbox.
+No commit, merge, push, or public release performed.
+Canonical checkout remains clean on main at baseline commit.
+
+$ python3 -m unittest discover -s tests -v
+Saved output in unittest.txt
+Ran 167 tests in 7.506s
+OK
+
+$ "$INSTALLED_PYTHON" -B tools/verify_installed_batch_runtime.py --output docs/session-input-optimization/installed-runtime-verification.json --wall-clock
+Installed package files matched 19
+Installed batching tests passed 20
+Actual-clock synthetic timing check elapsed 600.029 seconds
+Held at second 599 and merged the new arrival without resetting the deadline.
+Reopening the temporary SQLite store preserved the deadline.
+Network blocked. Queue mocked. No credentials or real queue calls.
+
+$ python3 -B tools/check_repository.py
+Checked 48 files; 0 findings. Values are never printed.
+
+Exit code 0
+
+$ git diff --check
+
+
+Exit code 0
+
+Expanded publishable-file scan includes tracked and untracked files without staging.
+Checked 62 files with 0 findings.
+This scan also validates local Markdown links.

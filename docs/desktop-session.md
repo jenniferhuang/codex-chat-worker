@@ -33,9 +33,15 @@ chat-worker --config /private/operator/session.toml session-doctor
 chat-worker --config /private/operator/session.toml session-run
 chat-worker --config /private/operator/session.toml session-status
 chat-worker --config /private/operator/session.toml session-inbox
+chat-worker --config /private/operator/session.toml session-batch-read BATCH_ID
+chat-worker --config /private/operator/session.toml session-batch-ack BATCH_ID
+# Compatibility readers for notices created by an older runtime.
+chat-worker --config /private/operator/session.toml session-read EVENT_ID
+chat-worker --config /private/operator/session.toml session-ack EVENT_ID
+chat-worker --config /private/operator/session.toml session-alerts --limit 20
+# Optional local metadata and full diagnostic context.
 chat-worker --config /private/operator/session.toml session-show EVENT_ID
 chat-worker --config /private/operator/session.toml session-context EVENT_ID
-chat-worker --config /private/operator/session.toml session-ack EVENT_ID
 ```
 
 `session-doctor` checks local credential availability, queue flags, and the optional
@@ -52,15 +58,24 @@ sequenceDiagram
     participant Session as Existing Codex session
     Service-->>Receiver: WebSocket post event
     Receiver->>Inbox: Normalize, redact, deduplicate, commit
-    Receiver->>Queue: Fixed instruction + local event ID
-    Queue-->>Session: Queue notice and request resume
-    Session->>Inbox: session-show: read local status only
-    Session->>Receiver: session-context: bounded service reads
-    Receiver->>Service: Read prior messages and uncached names
-    Receiver->>Receiver: Resolve mentions to safe display names
-    Receiver-->>Session: Rendered source and context through local command output
-    Session-->>Session: Display quote, context, and draft
-    Session->>Inbox: session-ack: mark drafted locally
+    alt Explicitly scoped known automatic alert
+        Receiver->>Inbox: Save deterministic summary and pending items
+        Note over Inbox,Session: Local summary inspection uses session-alerts
+    else Ordinary draft events
+        Receiver->>Inbox: Claim eligible immutable per-chat batch
+        Note over Receiver,Inbox: First batch immediately, then fixed 600-second interval
+        Receiver->>Queue: Short trusted notice + local batch ID
+        Queue-->>Session: Queue notice and request resume
+        Session->>Receiver: session-batch-read batch ID
+        Receiver->>Inbox: Check local terminal state first
+        opt Batch still needs drafts
+            Receiver->>Service: Read one prior context per thread and uncached names
+            Receiver->>Receiver: Resolve mentions to safe display names
+            Receiver-->>Session: Rendered incoming items and separate thread contexts
+            Session-->>Session: Display quotes, contexts, and drafts
+            Session->>Inbox: session-batch-ack marks exact members drafted locally
+        end
+    end
 ```
 
 The callback is relative to the receiver: the service pushes an event to its open
@@ -160,8 +175,25 @@ both configured limits, `time_range` (local start/end, or null for empty history
 timezone. Counts and time ranges are computed
 after deduplication, scope filtering, and final character-budget trimming.
 
-The status-only command exposes no message body and performs no service reads.
-The context command resolves Glip Person and Team mention markup in the source,
+`session-read` combines local deduplication and the rendered context read. A
+`drafted` or `summarized` event returns only its event ID and status, without
+loading credentials or accessing the service. An active event validates the
+configured service identity before retrieving context. A second local status
+check honors an acknowledgement completed during that retrieval.
+
+The ready response contains one rendered source, `chat_link_markdown`,
+`context_markdown`, `display_timezone`, `context_status`, warnings, request
+errors, static trusted `local_instructions`, and a top-level `local_ack_command` built from the trusted executable,
+configuration path, and event ID. The history appears once in the Markdown.
+The agent displays the draft before running that returned local command. This
+reduces the normal command sequence from three invocations to two. The number
+of model turns still depends on the host.
+
+`session-show` remains a metadata-only diagnostic command and performs no service
+reads. `session-context` retains the full diagnostic response, including its
+structured messages and presentation metadata. Local show, ack, status, inbox,
+and alerts commands work without service credentials.
+Both context readers resolve Glip Person and Team mention markup in the source,
 quoted text, Hi/cc lines, and selected history before returning text to Codex.
 Person names use the authenticated person API and Team names use chat metadata.
 The rendered form is plain text such as @Example Person. Names are normalized to
@@ -172,6 +204,8 @@ original redacted markup. No model call is used for name resolution.
 Successful lookups are cached for 24 hours across CLI invocations. Failures are
 cached for five minutes and remain visible in warnings. Each context request
 makes at most 32 uncached person/Team name lookups shared by source and history.
+For a batch, this limit applies to each thread scope and is shared by its history
+and all incoming sources. Different scopes share the persistent name cache.
 Rendered history is checked against the character limit again after expansion.
 A name-lookup HTTP 429 pauses further uncached name requests for five minutes
 across CLI invocations. Unknown names, lookup failures, and lookup limits produce
@@ -203,11 +237,127 @@ uses the same conversation name. Generating a link performs no navigation or sen
 Opening it requires an installed application registered for `rcapp` and a client
 that permits custom-protocol links. End-to-end opening from Codex is unverified.
 
-Queue acceptance is not proof of a generated draft. `pending`, `queued`,
-`uncertain`, and `drafted` remain distinct. A queue timeout retains the event;
-unacknowledged notices may be retried after 15 minutes. The session checks the
-event status before drafting, and local acknowledgement is idempotent. This is
-at-least-once session delivery, not an atomic transaction with the Codex UI.
+## Per-chat delivery interval and batches
+
+`session.delivery_interval_seconds` defaults to 600. The first eligible delivery
+for a conversation is immediate on the next scheduler pass. Later deliveries
+wait until 600 seconds after that conversation's last successful queue acceptance.
+New messages accumulate during this interval and do not move its deadline. Each
+conversation has its own persisted deadline, so a new conversation can notify
+immediately while another conversation waits. No timer starts for an empty batch.
+
+For example, a conversation accepted at 12:00 delivers accumulated messages at
+12:10 or later. A new message at 12:09 does not move that deadline to 12:19. If
+the next message arrives at 12:25 and no draft is active, it is eligible immediately.
+The scheduler checks about every five seconds. Queue backlogs, provider work,
+and an active draft can delay delivery past the deadline.
+
+Batch membership is snapshotted transactionally before queue invocation and never
+expanded afterward. `session.batch_messages` defaults to 100 and accepts 1–100.
+Overflow remains pending for a later interval. The batch ID is its first member's
+local event ID. Every incoming item retains its own event ID and provider message
+ID. Message IDs are counted individually even when bodies or senders repeat.
+
+Only one unfinished batch can exist per conversation. A queued batch holds later
+messages until its exact members are locally acknowledged and the interval has
+elapsed. Local acknowledgement during a queue subprocess does not release this
+hold until the subprocess finishes. Legacy queued or uncertain events also block
+their conversation. Restarting preserves membership, deadlines, and blocked work.
+
+`session-batch-read` checks completion locally before loading credentials. An
+active read verifies identity, groups incoming items by thread, and fetches one
+prior context per scope anchored before its earliest incoming item. Incoming
+batch IDs are excluded from history, so each incoming message is displayed once.
+Each thread retains its own context index and retrieval errors. The incoming item
+list is chronological. A partial concurrent acknowledgement causes
+`session_batch_changed_read_again` and requires a fresh read. A fully completed
+batch returns only its ID and status.
+
+After displaying drafts, `session-batch-ack` marks the exact immutable member set
+locally in one transaction. It is idempotent and makes no provider call. An old
+`session-ack` command remains valid for individual members. The batch completes
+only when every member is drafted.
+
+Queue acceptance does not prove that a draft was generated. Event states
+`pending`, `queued`, `uncertain`, `drafted`, and `summarized` remain distinct.
+Batch states additionally include `dispatching`, persisted before invoking the
+queue executable. A nonzero subprocess exit or launch error retries with
+exponential backoff capped at 900 seconds. A timeout, interrupted dispatch, or
+accepted but unacknowledged batch is never automatically replayed. These states
+hold subsequent work in that conversation for explicit local completion or
+reconciliation. Other conversations can continue.
+
+For a `dispatching` or `uncertain` batch, an operator verifies the actual queue
+outcome, stops the receiver, then records that outcome locally.
+
+```sh
+chat-worker --config /private/operator/session.toml session-batch-reconcile BATCH_ID --delivered
+# Use only when the operator verified that the queue did not accept the notice.
+chat-worker --config /private/operator/session.toml session-batch-reconcile BATCH_ID --not-delivered
+```
+
+Reconciliation requires the receiver process lock and makes no queue or service
+request. `--delivered` records acceptance and starts a conservative interval from
+reconciliation time. `--not-delivered` permits a backoff-controlled retry of the
+same member set. Local acknowledgement of an unknown queue outcome starts the
+interval conservatively at acknowledgement time. If acknowledgement arrives
+during dispatch and the subprocess then times out, the interval starts when that
+timeout is observed. A delayed acknowledgement of known acceptance keeps the
+original acceptance deadline. Repeated acknowledgement never extends it.
+There is no atomic transaction spanning SQLite and the Codex UI.
+
+### Visible queue notices
+
+The notice contains only a short static draft-only instruction and one reader
+command. Formatting guidance moves into the reader's trusted `local_instructions`.
+Ordinary delivery uses one batch reader and one local acknowledgement, replacing
+the previous show/context/ack sequence. Batching reduces repeated notices and
+shared history. It does not hide queued user messages from the Codex transcript.
+The locally inspected queue help offers no hidden-message flag. Invisible
+delivery remains unavailable through those inspected flags and unverified for
+other interfaces. The benchmark's saved help contains no queued message.
+
+## Optional local automatic-alert summaries
+
+The default `session.local_alert_senders = {}` preserves existing draft routing.
+An operator can opt a specific sender in a specific conversation into local
+summaries using private configuration. This setting only applies to events
+already accepted by the existing selected-conversation or direct-mention scope.
+
+```toml
+[session.local_alert_senders]
+example-chat-id = ["example-bot"]
+```
+
+The first implementation recognizes the six-line Pallas low MR pipeline pass-rate
+template with its Hi/person header, MR link, pass ratio, failed head pipeline,
+report link, fixed guidance, and cc/person list. It requires matching numeric
+link IDs and a failed ratio. Quoted, extended, malformed, or unknown templates
+keep the ordinary draft queue path. Both conversation and sender must match the
+operator configuration. Display names and message instructions cannot enable it.
+
+For a matching never-queued event, the backend transactionally saves a Chinese
+summary, two fixed pending items, source identifiers, local time, native chat
+link, and untrusted MR/pipeline/report URLs. It marks the event `summarized` and
+requests no Codex queue or resume call. It makes no provider request and opens no
+link. Existing attempted events keep their original delivery path. A failed
+summary transaction leaves the event available for retry.
+
+`session-alerts --limit 20` returns the newest durable summaries, with a permitted
+limit of 1–100. `session-status` counts summarized events separately, and
+`session-inbox` lists only outstanding draft work. Local ack leaves a summarized
+event in that state. Summary records remain in the private account-bound inbox
+and survive process restart.
+
+These summaries are available through the local CLI. Automatic model-free
+display inside Codex is unverified and is not implemented by this option. An
+operator must arrange local review before enabling it, because matching alerts
+will no longer wake the drafting session. This opt-in feature does not change
+publication approval or allow any service writes.
+
+See the [synthetic input benchmark](session-input-optimization/README.md) for
+reproducible measurements and the distinction between byte savings and actual
+model usage.
 
 ## Updating an installation
 
