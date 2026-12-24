@@ -2,7 +2,7 @@
 
 Codex is a separately installed, operator-managed dependency. The worker does not bundle, download, or update it. The starting CLI baseline for the current source is **0.180.0**, verified for the required `exec` flags. This is a CLI version, separate from the worker package version. A help/version check does not establish model-account compatibility or live RingCentral interoperability.
 
-The version pin, `agent-info`, and expanded `doctor` report described here are source changes pending a release. They are **not included in the published v0.1.1 artifacts**. Existing v0.1.1 installations support `agent.executable` and capability checks only; omit `expected_version` there because unknown configuration keys are rejected.
+The version pin, `agent-info`, and expanded `doctor` report described here are included in v0.1.2. Existing v0.1.1 installations support `agent.executable` and capability checks only. Omit `expected_version` there because unknown configuration keys are rejected.
 
 ## Make the selection explicit
 
@@ -65,6 +65,6 @@ chat-worker --config /path/to/private-config.toml doctor
 
 ## Other receiver implementations
 
-This package uses `[agent].executable` and fresh isolated `codex exec` calls. Another receiver may use different settings or queue work into an existing agent session. The package's `expected_version` setting applies only to this package.
+The default workflow uses `[agent].executable` and fresh isolated `codex exec` calls. The optional [existing-session receiver](desktop-session.md) queues trusted local notices into a configured desktop session. Another receiver may use different settings. The package's `expected_version` setting applies only to this package.
 
 Inspect the other receiver's actual executable resolver, configuration reload behavior, and supervisor before changing it. Before replacing it with this package, verify the receive transport, conversation scope, draft triggers, review path, and agent-session behavior. See [upgrade and supervision guidance](install.md#upgrade-and-supervise-a-worker).

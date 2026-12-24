@@ -53,7 +53,7 @@ This is an initial reference implementation for a single worker and one service 
 
 ## Releases and installation
 
-[v0.1.1 preview](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.1) provides a Python wheel, source archive, and checksums. Follow the [installation guide](docs/install.md) to install it in a private virtual environment. The package is not published to PyPI. Live account interoperability remains unverified for this preview.
+[v0.1.2 preview](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.2) provides a Python wheel, source archive, and checksums. Follow the [installation guide](docs/install.md) to install it in a private virtual environment. The package is not published to PyPI. Offline tests and package smoke tests cover the release. Live behavior depends on account permissions and the selected client.
 
 Codex is installed separately. The current source starts with CLI **0.180.0** as its capability-checked baseline and makes selection visible:
 
@@ -63,11 +63,11 @@ executable = "codex" # Use an absolute, version-specific path for a background w
 expected_version = "0.180.0" # Optional exact pin; omit or use "" for capability checks only.
 ```
 
-`chat-worker --config /path/to/private-config.toml agent-info` displays the configured path, resolved binary, actual version, and pin. `doctor` includes the same details with setup checks. The new pin and diagnostics are **pending release**, and are not in the v0.1.1 downloads. Read the [runtime guide](docs/codex-runtime.md) for configuration, upgrade, and rollback steps.
+`chat-worker --config /path/to/private-config.toml agent-info` displays the configured path, resolved binary, actual version, and pin. `doctor` includes the same details with setup checks. The pin and diagnostics are included in v0.1.2. Read the [runtime guide](docs/codex-runtime.md) for configuration, upgrade, and rollback steps.
 
 ## Try it without credentials
 
-Python 3.11+ on macOS or Linux is required. The default polling mode has no third-party runtime dependencies. The optional session mode installs the pinned WebSocket dependency with `pip install '.[session]'`; it is pending release.
+Python 3.11+ on macOS or Linux is required. The default polling mode has no third-party runtime dependencies. The optional session mode installs the pinned WebSocket dependency with `pip install '.[session]'` from source. Wheel installations can use the session extra described in the installation guide.
 
 ```bash
 python3 -m venv .venv

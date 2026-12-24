@@ -1,28 +1,32 @@
 # Install a release
 
-The v0.1.1 preview supports Python 3.11+ on macOS and Linux. GitHub Releases provides a wheel, a source distribution, and SHA256SUMS. This project is not published to PyPI.
+The v0.1.2 preview supports Python 3.11+ on macOS and Linux. GitHub Releases provides a wheel, a source distribution, and SHA256SUMS. This project is not published to PyPI.
 
 ## Install the wheel
 
-Download all three files from the [v0.1.1 release](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.1) into the same directory, then verify and install:
+Download all three files from the [v0.1.2 release](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.2) into the same directory, then verify and install:
 
 ~~~bash
 shasum -a 256 -c SHA256SUMS
 python3 -m venv ~/.local/share/codex-chat-worker/venv
-~/.local/share/codex-chat-worker/venv/bin/python -m pip install ./codex_chat_worker-0.1.1-py3-none-any.whl
+~/.local/share/codex-chat-worker/venv/bin/python -m pip install ./codex_chat_worker-0.1.2-py3-none-any.whl
 ~/.local/share/codex-chat-worker/venv/bin/chat-worker demo
 ~/.local/share/codex-chat-worker/venv/bin/python -c 'from importlib.metadata import version; print(version("codex-chat-worker"))'
 ~~~
 
-The final command should print 0.1.1. The demo is offline. No messaging credentials or model account are needed. The package has no third-party runtime dependencies. Codex is a separate executable required for live drafting.
+The final command should print 0.1.2. The demo is offline. No messaging credentials or model account are needed. The default polling mode has no third-party runtime dependencies. Existing-session reception requires the pinned WebSocket dependency. Install it with the wheel extra before starting that receiver.
 
-Codex selection and updates are separate from installing or upgrading this Python package. See [Select and upgrade Codex](codex-runtime.md). The current source adds an optional exact CLI version pin, `agent-info`, and path/version details in `doctor`; these additions are pending release and are not included in the v0.1.1 wheel or tagged source. Do not add `expected_version` to a v0.1.1 profile.
+~~~bash
+~/.local/share/codex-chat-worker/venv/bin/python -m pip install "./codex_chat_worker-0.1.2-py3-none-any.whl[session]"
+~~~ Codex is a separate executable required for live drafting.
+
+Codex selection and updates are separate from installing or upgrading this Python package. See [Select and upgrade Codex](codex-runtime.md). Version 0.1.2 includes an optional exact CLI version pin, `agent-info`, and path/version details in `doctor`. Older v0.1.1 profiles must omit `expected_version` until upgraded.
 
 Extract the source archive for configuration examples and the full guide:
 
 ~~~bash
-tar -xzf codex_chat_worker-0.1.1.tar.gz
-cd codex_chat_worker-0.1.1
+tar -xzf codex_chat_worker-0.1.2.tar.gz
+cd codex_chat_worker-0.1.2
 ~~~
 
 Continue with [RingCentral setup](ringcentral.md) from the extracted directory so the examples are available.
@@ -30,7 +34,7 @@ Continue with [RingCentral setup](ringcentral.md) from the extracted directory s
 ## Install from versioned source
 
 ~~~bash
-git clone --branch v0.1.1 https://github.com/jenniferhuang/codex-chat-worker.git
+git clone --branch v0.1.2 https://github.com/jenniferhuang/codex-chat-worker.git
 cd codex-chat-worker
 python3 -m venv .venv
 .venv/bin/python -m pip install .
@@ -60,12 +64,12 @@ A filesystem symlink points two paths at the same files; a web hyperlink does no
 2. Stop the receiver through its service manager. Preserve its private configuration and state directory.
 3. Install the selected wheel with the deployment environment's Python and pip --upgrade.
 4. Check the installed package version with the command above. Record the tag and source commit in the operator's deployment record.
-5. Run doctor using that environment's chat-worker and the private profile. It checks local configuration and agent capabilities, not live authentication.
+5. Run doctor using that environment's chat-worker and the private profile. For existing-session reception, use session-doctor. These checks validate local setup and capabilities without live authentication.
 6. Restart the service, inspect its status and stderr, and verify a new incoming message and draft in a dedicated conversation.
 
 An external supervisor such as launchd must invoke the chosen environment's executable with an absolute path and supply private settings and credentials. The package does not install a launch agent, register a Codex desktop session, or migrate another receiver's database.
 
-Use one receiver per state directory and avoid overlapping receivers for the same scope. Before replacing another implementation, verify the required receive transport, mention coverage, draft triggers, review path, and agent-session behavior. This preview implements selected-chat REST polling and isolated agent calls; account-wide mention discovery and existing desktop-session routing are not implemented.
+Use one receiver per state directory and avoid overlapping receivers for the same scope. Before replacing another implementation, verify the required receive transport, mention coverage, draft triggers, review path, and agent-session behavior. Version 0.1.2 includes selected-chat REST polling and isolated agent calls, plus an optional draft-only existing-session receiver with WebSocket reception, REST gap recovery, and direct mentions in visible chats. Follow [existing-session setup](desktop-session.md) to configure its separate inbox and session binding. Keep approval mode set to draft and delivery disabled for that receiver.
 
 Downgrades and database migrations are not guaranteed by this preview.
 
@@ -73,4 +77,4 @@ Downgrades and database migrations are not guaranteed by this preview.
 
 The prerelease workflow runs tests, scans tracked files, builds both distributions, smoke-tests the installed wheel, and publishes artifacts and checksums. A tag must match the package version and have corresponding notes under docs/releases/. Releases are marked prereleases. No PyPI token or messaging credential is needed by CI.
 
-The v0.1.1 publication retires the superseded v0.1.0 GitHub release and tag after the replacement is published.
+Version 0.1.2 retains earlier release artifacts for rollback. Upgrade an existing-session receiver through its supervisor while preserving its private state directory and configuration. A new package alone does not change its session binding or receive scope.

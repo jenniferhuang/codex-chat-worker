@@ -11,7 +11,7 @@ tests/                      Offline state, policy, adapter, and CLI tests
 tools/check_repository.py   Credential/artifact scan and local-link check
 ```
 
-Use Python 3.11 or newer on macOS or Linux. Runtime code uses the standard library only; receiver/sender locking uses POSIX file locks.
+Use Python 3.11 or newer on macOS or Linux. The default polling workflow uses the standard library. Optional existing-session reception uses the pinned WebSocket dependency. Receiver/sender locking uses POSIX file locks.
 
 ```bash
 python3 -m pip install -e .
@@ -37,7 +37,7 @@ Current reference material is linked in [protocols](protocols.md) and [RingCentr
 ## Known limits
 
 - One receiver/sender process and one provider/account per state directory.
-- RingCentral polling/text only; other providers and push transports are designs.
+- RingCentral text messages with REST polling or optional draft-only WebSocket session reception. Other providers and public webhook adapters remain planned.
 - Recent-message context, not a complete document retrieval or persistent semantic-memory system.
 - Question/follow-up heuristics do not establish that a question is resolved.
 - No browser review UI, multi-user reviewer authentication, or remote approvals.

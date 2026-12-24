@@ -49,7 +49,7 @@ Environment variables take precedence for each credential. If all three are pres
 
 Install and authenticate Codex using the [official CLI guide](https://developers.openai.com/codex/cli/). Use a dedicated agent account/environment for sensitive deployments. The adapter checks the installed CLI for `--sandbox`, `--ephemeral`, `--output-schema`, `--output-last-message`, `--ignore-user-config`, `--ignore-rules`, and `--skip-git-repo-check`. An incompatible build fails rather than falling back to an unverified desktop queue command.
 
-The current source example selects `agent.executable` and pins `agent.expected_version` to **0.180.0**. Configure an absolute path for a supervised worker. Use `agent-info` to see the selected and resolved paths, version, and capability result before configuring credentials. Follow [Select and upgrade Codex](codex-runtime.md) for details. The version pin and `agent-info` are pending release; omit `expected_version` when using the published v0.1.1 package.
+The current source example selects `agent.executable` and pins `agent.expected_version` to **0.180.0**. Configure an absolute path for a supervised worker. Use `agent-info` to see the selected and resolved paths, version, and capability result before configuring credentials. Follow [Select and upgrade Codex](codex-runtime.md) for details. Version 0.1.2 includes the version pin and `agent-info`. Older v0.1.1 profiles must omit `expected_version` until upgraded.
 
 `CODEX_HOME` may point to a separately prepared operator-controlled authentication directory; it must never be committed. The worker does not copy auth files or pass RingCentral credentials to the agent subprocess.
 
