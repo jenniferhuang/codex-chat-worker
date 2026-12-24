@@ -1,0 +1,259 @@
+{
+  "checked_at_utc": "2026-12-24T11:38:51.292246+00:00",
+  "implementation_commit": "ae41bc4fdb2b880216e52f3e1cc8602a91a4398a",
+  "repository": {
+    "default_branch": "main",
+    "implementation_pushed": true,
+    "local_and_remote_implementation_match": true,
+    "all_local_feature_branch_tips_integrated": true,
+    "canonical_checkout_retained": true,
+    "package_version": "0.1.2",
+    "existing_v012_tag_object": "33a0f85b32ee9beca2fea55c35f5ece3bc92e9c8",
+    "existing_v012_tag_target": "609d277d6c228a76d1fb3450b301f8f3419ced8a",
+    "public_release_created": false,
+    "follow_up_commit_scope": "Documentation and sanitized evidence only. Installed runtime stays on the implementation commit."
+  },
+  "build": {
+    "runtime": "0.1.2-ae41bc4fdb2b",
+    "source": "git archive of implementation commit",
+    "source_uncommitted": false,
+    "wheel_sha256": "662aa207f9316ee0c16414ed9603e7d30e8eb140067170c15411aecfbb6a427d",
+    "source_digest": "0ea66a0c26437437c780686361d7577854e7403f9665cb8ccb206cf2e6d05e2a",
+    "source_digest_algorithm": "sha256 of compact sorted JSON source_file_digests",
+    "inputs_identical_to_previous_600_second_test": 21
+  },
+  "activation": {
+    "checked_at_utc": "2026-12-24T11:34:03.539779+00:00",
+    "implementation_commit": "ae41bc4fdb2b880216e52f3e1cc8602a91a4398a",
+    "runtime": "0.1.2-ae41bc4fdb2b",
+    "package_version": "0.1.2",
+    "wheel_sha256": "662aa207f9316ee0c16414ed9603e7d30e8eb140067170c15411aecfbb6a427d",
+    "source_digest": "0ea66a0c26437437c780686361d7577854e7403f9665cb8ccb206cf2e6d05e2a",
+    "package_source_matches_previous_600_second_verification": true,
+    "activation_at_utc": "2026-12-24T11:33:54.163389+00:00",
+    "supervisor": {
+      "kind": "launchd",
+      "old_receiver_stopped": true,
+      "new_pid": 98491,
+      "matching_receiver_count": 1,
+      "connection": "subscribed",
+      "heartbeat_age_seconds": 3.593,
+      "last_error": null,
+      "last_recovery_error": null,
+      "last_discovery_error": null,
+      "executable_and_working_directory_use_committed_runtime": true
+    },
+    "configuration": {
+      "byte_identical": true,
+      "approval_mode": "draft",
+      "external_delivery_enabled": false,
+      "selected_conversations": 12,
+      "direct_mentions": true,
+      "delivery_interval_seconds": 600,
+      "batch_messages": 100,
+      "optional_local_alert_summary_enabled": false,
+      "credential_reference_and_destination_preserved": true
+    },
+    "state": {
+      "private_config_and_plist_backups": true,
+      "consistent_private_sqlite_backup": true,
+      "integrity_check": "ok",
+      "schema_changed": false,
+      "protected_metadata_unchanged": true,
+      "existing_inbox_rows_preserved": 137,
+      "existing_timers_preserved": 17,
+      "existing_batch_members_preserved": 2,
+      "timers_reseeded": false,
+      "all_previous_timers_identical": true,
+      "new_inbox_rows": 0
+    },
+    "coverage": {
+      "preexisting_errors": {
+        "provider_http_403": 165
+      },
+      "current_errors": {
+        "provider_http_403": 165
+      },
+      "selected_conversation_error_count": 0
+    },
+    "verification_scope": {
+      "manual_service_message_send_calls": 0,
+      "synthetic_live_events_injected": false,
+      "outbox_publication_events_in_database": 0,
+      "actual_live_same_chat_burst_tested": false
+    },
+    "public_release_created": false
+  },
+  "cleanup": {
+    "checked_at_utc": "2026-12-24T11:35:01.741721+00:00",
+    "pushed_implementation_commit": "ae41bc4fdb2b880216e52f3e1cc8602a91a4398a",
+    "removed_worktrees": [
+      {
+        "checkout": "codex-chat-worker-context-fix",
+        "branch": "codex/context-rate-fixes",
+        "commit": "e208868f070280a96798519fa589a7a88ea5118e",
+        "clean_before_removal": true,
+        "integrated_in_pushed_main": true,
+        "ignored_files_privately_archived": 22,
+        "ignored_archive_sha256": "e6560fc8f8a11de2c4ffe8623b0c39008dc2cd43c27df2ec984d3e390b26299a",
+        "removed_without_force": true
+      },
+      {
+        "checkout": "codex-chat-worker-release-v0.1.1",
+        "branch": "codex/release-v0.1.1",
+        "commit": "629f38db7e1cb702f1ab4b4e8a1c669f6a7dd346",
+        "clean_before_removal": true,
+        "integrated_in_pushed_main": true,
+        "ignored_files_privately_archived": 1013,
+        "ignored_archive_sha256": "60cf9e0a58ec26f01005aa3270b0598cb3f2e57d06588b3580825259c8908cb2",
+        "removed_without_force": true
+      },
+      {
+        "checkout": "codex-chat-worker-session",
+        "branch": "codex/desktop-session-worker",
+        "commit": "8571d364f00e68188109b9777eb58057ba622019",
+        "clean_before_removal": true,
+        "integrated_in_pushed_main": true,
+        "ignored_files_privately_archived": 43,
+        "ignored_archive_sha256": "e88af819187d1c8172c9089d0d353ce4fd8b927619919e6a7169dde0a4d2b5c8",
+        "removed_without_force": true
+      },
+      {
+        "checkout": "codex-chat-worker-token-optimization",
+        "branch": "codex/session-token-optimization",
+        "commit": "ae41bc4fdb2b880216e52f3e1cc8602a91a4398a",
+        "clean_before_removal": true,
+        "integrated_in_pushed_main": true,
+        "ignored_files_privately_archived": 29,
+        "ignored_archive_sha256": "5afb362ba81e14439dcc1eb440f9c37a546e50e566892ea7e935d821c3a11704",
+        "removed_without_force": true
+      }
+    ],
+    "deleted_local_branches": [
+      {
+        "branch": "codex/context-rate-fixes",
+        "commit": "e208868f070280a96798519fa589a7a88ea5118e",
+        "integrated_in_pushed_main": true,
+        "deleted_without_force": true
+      },
+      {
+        "branch": "codex/desktop-session-worker",
+        "commit": "8571d364f00e68188109b9777eb58057ba622019",
+        "integrated_in_pushed_main": true,
+        "deleted_without_force": true
+      },
+      {
+        "branch": "codex/explicit-agent-version",
+        "commit": "1cf3dd626b7b0e721528029acfc49e0391256dec",
+        "integrated_in_pushed_main": true,
+        "deleted_without_force": true
+      },
+      {
+        "branch": "codex/release-v0.1.1",
+        "commit": "629f38db7e1cb702f1ab4b4e8a1c669f6a7dd346",
+        "integrated_in_pushed_main": true,
+        "deleted_without_force": true
+      },
+      {
+        "branch": "codex/session-context-five-messages",
+        "commit": "97e5df5971159bb865e871230a4c2e0a79375374",
+        "integrated_in_pushed_main": true,
+        "deleted_without_force": true
+      },
+      {
+        "branch": "codex/session-context-today-limits",
+        "commit": "ffa83c7c64fde0042633b54f8c6e8721a1d5fcb0",
+        "integrated_in_pushed_main": true,
+        "deleted_without_force": true
+      },
+      {
+        "branch": "codex/session-token-optimization",
+        "commit": "ae41bc4fdb2b880216e52f3e1cc8602a91a4398a",
+        "integrated_in_pushed_main": true,
+        "deleted_without_force": true
+      }
+    ],
+    "canonical_checkout_retained": true,
+    "remaining_worktrees": 1,
+    "remaining_local_branches": [
+      "main"
+    ],
+    "remote_branches_deleted": [],
+    "private_rollback_runtime_and_backups_retained": true
+  },
+  "post_cleanup_health": {
+    "checked_at_utc": "2026-12-24T11:38:11.268804+00:00",
+    "runtime": "0.1.2-ae41bc4fdb2b",
+    "implementation_commit": "ae41bc4fdb2b880216e52f3e1cc8602a91a4398a",
+    "pid": 98491,
+    "matching_receiver_count": 1,
+    "connection": "subscribed",
+    "heartbeat_age_seconds": 1.353,
+    "last_recorded_event_error": "invalid_provider_event",
+    "current_recovery_error": false,
+    "current_discovery_error": false,
+    "config_unchanged": true,
+    "draft_only": true,
+    "external_delivery_enabled": false,
+    "delivery_interval_seconds": 600,
+    "batch_messages": 100,
+    "selected_conversations": 12,
+    "direct_mentions": true,
+    "optional_local_alert_summary_enabled": false,
+    "protected_metadata_preserved": true,
+    "existing_inbox_records_retained": 137,
+    "existing_timers_not_reset": 17,
+    "existing_batch_members_retained": 2,
+    "integrity_check": "ok",
+    "package_files_matching_committed_source": 19,
+    "coverage_errors": {
+      "provider_http_403": 165
+    },
+    "selected_conversation_errors": 0,
+    "outbox_publication_events": 0,
+    "live_synthetic_events_injected": false
+  },
+  "implementation_ci": {
+    "commit": "ae41bc4fdb2b880216e52f3e1cc8602a91a4398a",
+    "workflow": "offline-checks",
+    "event": "push",
+    "run_id": 51576442258,
+    "status": "completed",
+    "conclusion": "success",
+    "url": "https://github.com/jenniferhuang/codex-chat-worker/actions/runs/51576442258",
+    "jobs": [
+      {
+        "id": 159407505072,
+        "name": "test (3.11)",
+        "conclusion": "success"
+      },
+      {
+        "id": 159407504622,
+        "name": "test (3.14)",
+        "conclusion": "success"
+      }
+    ],
+    "checks": [
+      "editable package installation",
+      "full unittest suite",
+      "repository scanner",
+      "installed offline demo"
+    ],
+    "evidence_source": "Derived from authenticated GitHub workflow and job checks. Raw API responses are excluded."
+  },
+  "limitations": [
+    "The receiver recorded invalid_provider_event while remaining subscribed with a fresh heartbeat. The stored error code does not identify the rejected event or its cause. This integration preserves that diagnostic state.",
+    "165 pre-existing provider_http_403 errors limit recovery in other visible conversations. The selected conversations have zero recorded coverage errors.",
+    "A natural same-conversation burst spanning the cooldown has not been observed. The installed-code timing test used synthetic data, blocked network access, and a mocked queue.",
+    "The optional local alert-summary path remains disabled. Shortened Codex queue notices remain visible. Actual token use and cost savings were not measured.",
+    "The remote integrated feature branch is retained. Cleanup applies to the four extra local worktrees and seven fully integrated local feature branches."
+  ],
+  "privacy": {
+    "real_messages_included": false,
+    "credentials_included": false,
+    "personal_configuration_included": false,
+    "real_conversation_or_event_identifiers_included": false,
+    "runtime_database_included": false,
+    "private_rollback_backups_retained": true
+  }
+}

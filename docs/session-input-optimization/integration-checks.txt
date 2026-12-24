@@ -1,0 +1,23 @@
+Integration validation on 2026-12-24T11:39:37.387590+00:00
+
+python3 -m unittest discover -s tests -v
+----------------------------------------------------------------------
+Ran 167 tests in 6.725s
+
+OK
+
+
+python3 tools/check_repository.py
+Checked 66 files; 0 findings. Values are never printed.
+exit status 0
+
+git diff --cached --check
+
+exit status 0
+
+git diff --check
+
+exit status 0
+
+Expanded publishable artifact and Markdown local-link scan
+Checked 66 files. Zero findings.

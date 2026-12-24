@@ -2,18 +2,34 @@
 
 ## Delivery status
 
-The changes are isolated in checkout `codex-chat-worker-token-optimization` on
-branch `codex/session-token-optimization`. The comparison baseline is commit
-`609d277d6c228a76d1fb3450b301f8f3419ced8a`, package version 0.1.2.
-The canonical `codex-chat-worker` checkout remains clean on `main` at that commit.
-Changes are uncommitted and unpublished. On December 24, 2026, the operator
-authorized a local deployment and receiver restart. The installed runtime is
-`0.1.2-local-batch600-0d493c068bdc`, built from a private source snapshot that
-includes the uncommitted package changes. Package metadata remains version 0.1.2.
-No Git merge, push, or public release was performed. Draft-only behavior and the
-existing publication approval boundary remain in place.
+Implementation commit `ae41bc4fdb2b880216e52f3e1cc8602a91a4398a` is integrated
+into `main` and pushed to `origin/main`. Its GitHub Actions run passed on Python
+3.11 and 3.14. All seven local feature branches were fully integrated. Four
+clean extra worktrees and those seven local branches were removed after push
+verification. The canonical checkout and local `main` remain.
 
-## Local deployment
+The existing background receiver was switched to runtime
+`0.1.2-ae41bc4fdb2b` on December 24, 2026 at 19:33:54 UTC+8. This runtime was
+built from an archive of the implementation commit. Its 19 installed package
+files match the committed source, and its 20 installed batching tests pass.
+Configuration, credentials references, destination, inbox, batch membership,
+and existing delivery timers were preserved. Draft-only behavior remains in
+place, with external delivery disabled. Package metadata remains version 0.1.2,
+and the existing version tags are unchanged. A public package release was not
+created. The comparison baseline remains commit
+`609d277d6c228a76d1fb3450b301f8f3419ced8a`.
+
+Current integration, activation, cleanup, and limitations are recorded in the
+[integration report](repository-integration.md),
+[sanitized integration evidence](integration-verification.json), and
+[committed-runtime tests](integrated-runtime-verification.json).
+
+## Earlier local deployment
+
+The following account describes the earlier source-snapshot deployment at
+18:32 UTC+8. The committed runtime above supersedes that runtime. The controlled
+600-second test below remains applicable because all 21 package and build
+inputs were verified byte-identical across the two builds.
 
 The existing launchd service was stopped, updated, and restarted on December 24,
 2026 at approximately 18:32 UTC+8. Its executable and working directory point to
@@ -51,7 +67,7 @@ real conversation IDs, credentials, local operator paths, and runtime databases
 are excluded. The verification does not inject synthetic events into the live
 inbox or send messages on RingCentral.
 
-## Installed runtime verification
+## Earlier installed-runtime timing verification
 
 The installed wheel passed all 20 batching tests, and all 19 installed package
 Python files matched the private deployment manifest. A separate test then used
@@ -186,7 +202,7 @@ The option remains disabled in the deployed configuration.
 
 ## Reproduction
 
-Run from the isolated checkout with the baseline commit available locally.
+Run from the canonical checkout with the baseline commit available locally.
 Python 3.14.3 was used for the saved run. No new dependencies were added.
 
 ```sh
