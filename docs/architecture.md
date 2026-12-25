@@ -78,7 +78,13 @@ status without loading credentials or contacting the provider. Diagnostic
 history once in the backend Markdown, keeps retrieval errors visible, and returns
 static trusted local instructions separately from untrusted content.
 The RingCentral adapter resolves Person/Team mentions using bounded,
-cached metadata reads before text reaches the agent. Original redacted source
+cached metadata reads before text reaches the agent. Chat labels and Team mentions
+share validated chat metadata, including type and member IDs. Configured titles
+take precedence over provider titles. Unnamed Direct, Group, and Personal chats
+derive a title from resolved member names, with visible ID fallbacks and warnings
+when names are incomplete. Metadata and member reads share the 32-request name
+budget and persisted rate-limit cooldown with source and history rendering. A chat
+metadata failure does not prevent an independent history read. Original redacted source
 markup stays in the private inbox. The session acknowledges exact batch members
 only after showing their drafts. It makes no communication-service write.
 An opt-in deterministic classifier can store a summary and pending items for a

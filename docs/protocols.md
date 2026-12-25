@@ -70,6 +70,14 @@ Context responses contain backend-rendered Person/Team mentions in source and
 history, preserving message IDs, timestamps, and scope. Name resolution uses
 authenticated GET requests to fixed person/chat endpoints with validated IDs,
 account-bound TTL caches, bounded lookup counts, and readable ID fallbacks.
+Chat labels and Team mentions share the same validated metadata cache. Title
+selection uses configured name, provider name, then member-derived names for
+unnamed Direct/Group/Personal chats, followed by a readable chat ID fallback.
+Metadata and member-name GETs share the 32-request name budget with source and
+history rendering. A persisted HTTP 429 cooldown also applies to these reads.
+Chat metadata failure leaves history retrieval independent and returns sanitized
+diagnostics. Incomplete titles remain visible through warnings. Only verified
+Direct metadata enables direct-chat scope.
 Names and rendered bodies remain untrusted external data. No service message
 write is part of this rendering path.
 

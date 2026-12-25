@@ -206,7 +206,7 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(cfg.state_dir.exists())
 
     def test_configured_message_count_never_groups_consecutive_speakers(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
         rows = []
         for index in range(6):
@@ -259,7 +259,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(result["context_markdown"].count("> Example message"), 2)
 
     def test_context_stops_after_four_without_fetching_older_page(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         rows = [post(str(index), created=110 + index) for index in range(5)]
         with patch.object(self.adapter, "posts_page", return_value=(rows, "older")) as page:
@@ -268,7 +268,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((result["returned_messages"], result["status"]), (4, "complete"))
 
     def test_distinct_ids_with_identical_sender_body_and_time_count_separately(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         rows = [post(str(index), created=110) for index in range(5)]
         self.adapter.posts_page = lambda *args: (rows, "older")
@@ -278,7 +278,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(result["context_markdown"].count("消息 ID `"), 4)
 
     def test_duplicate_ids_across_pages_count_once_including_empty_posts(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         rows = [dict(post(str(index), created=110 + index), text="") for index in range(4)]
         with patch.object(self.adapter, "posts_page", side_effect=[
@@ -291,7 +291,7 @@ class SessionTests(unittest.TestCase):
     def test_three_today_and_one_yesterday_use_latest_two_in_local_timezone(self):
         self.now = datetime.fromisoformat("2026-01-02T14:00:00+08:00").timestamp()
         self.adapter.cfg = replace(self.cfg, session_display_timezone="Asia/Shanghai")
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         rows = [post("yesterday", created=self.now - 86400)] + [
             post(str(index), created=self.now - 100 + index) for index in range(3)]
@@ -305,7 +305,7 @@ class SessionTests(unittest.TestCase):
 
     def test_latest_four_today_ignore_older_history_in_same_page(self):
         self.now = 100000
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         rows = [post("yesterday", created=100)] + [post(str(index), created=90000 + index) for index in range(6)]
         self.adapter.posts_page = lambda *args: (list(reversed(rows)), "older")
@@ -315,7 +315,7 @@ class SessionTests(unittest.TestCase):
 
     def test_older_trigger_stops_after_two_without_older_page(self):
         self.now = 100000
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         with patch.object(self.adapter, "posts_page", return_value=(
                 [post("latest-1", created=110), post("latest-2", created=120)], "older")) as page:
@@ -325,7 +325,7 @@ class SessionTests(unittest.TestCase):
 
     def test_older_thread_parent_changes_short_today_history_to_two(self):
         self.now = 100000
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         rows = [post(str(index), created=90000 + index, threadId="thread", parentPostId="parent")
                 for index in range(3)]
@@ -339,17 +339,18 @@ class SessionTests(unittest.TestCase):
     def test_context_date_is_frozen_when_read_crosses_local_midnight(self):
         start = datetime.fromisoformat("2026-01-02T23:59:59+08:00").timestamp()
         self.adapter.cfg = replace(self.cfg, session_display_timezone="Asia/Shanghai")
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         rows = [post(str(index), created=start - 100 + index) for index in range(4)]
-        with patch.object(self.adapter, "clock", side_effect=[start, start + 2]), \
+        times = iter([start])
+        with patch.object(self.adapter, "clock", side_effect=lambda: next(times, start + 2)), \
                 patch.object(self.adapter, "posts_page", side_effect=[(rows[2:], "older"), (rows[:2], "")]):
             result = self.adapter.context(self.adapter.normalize(post(created=start)))
         self.assertEqual((result["returned_messages"], result["context_selection"]), (4, "today"))
         self.assertEqual(result["context_date"], "2026-01-02")
 
     def test_context_counts_available_messages_when_next_page_fails(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         rows = [post(str(index), created=110 + index) for index in range(3)]
         with patch.object(self.adapter, "posts_page", side_effect=[(rows, "older"), WorkerError("provider_http_403")]):
@@ -359,7 +360,7 @@ class SessionTests(unittest.TestCase):
         self.assertIn("provider_http_403", result["warnings"])
 
     def test_worker_budget_updates_actual_count_range_and_markdown_after_trimming(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         self.adapter.cfg = replace(self.cfg, context_messages=3)
         rows = [post(str(index), created=110 + index) for index in range(5)]
@@ -373,7 +374,7 @@ class SessionTests(unittest.TestCase):
         self.assertIn("context_size_limit", result["warnings"])
 
     def test_full_thread_history_does_not_force_parent_beyond_four_messages(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         self.adapter.thread_posts_page = lambda *args: ([post(str(index), created=110 + index,
             threadId="thread-key", parentPostId="parent-post") for index in range(6)], "")
@@ -423,7 +424,7 @@ class SessionTests(unittest.TestCase):
         def api(method, path):
             if "/persons/" in path:
                 return {"id": path.rsplit("/", 1)[1], "firstName": "Example", "lastName": "Sender"}
-            return {"id": "chat", "type": "Direct"}
+            return {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.chat.api = api
         self.adapter.posts_page = lambda *args: (rows, "")
         self.adapter.cfg = replace(self.cfg, session_display_timezone="Asia/Shanghai")
@@ -434,10 +435,10 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(result["source"]["sender_name"], "Example Sender")
         self.assertEqual(result["source"]["display_time"], "1970/01/01 08:03:20")
         self.assertEqual(result["chat_url"], "rcapp://l/messages/chat")
-        self.assertEqual(result["chat_link_markdown"], "[Chat chat](rcapp://l/messages/chat)")
+        self.assertEqual(result["chat_link_markdown"], "[Example Chat](rcapp://l/messages/chat)")
         self.assertEqual(result["time_range"], {"start": "1970/01/01 08:02:00", "end": "1970/01/01 08:02:30"})
         self.assertEqual(result["timezone_label"], "UTC+8")
-        self.assertIn("最近 4 条消息 · Chat chat · 1970/01/01 08:02:00 – 1970/01/01 08:02:30（UTC+8）",
+        self.assertIn("最近 4 条消息 · Example Chat · 1970/01/01 08:02:00 – 1970/01/01 08:02:30（UTC+8）",
                       result["context_markdown"])
 
     def test_native_chat_link_uses_backend_chat_name_and_configured_override(self):
@@ -596,7 +597,7 @@ class SessionTests(unittest.TestCase):
     def test_rendered_history_stays_inside_character_budget(self):
         self.adapter.cfg = replace(self.cfg, context_chars=1000)
         self.adapter.names = {"own": "Example Worker", "peer": "Example Sender", "alice": "A" * 200}
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.posts_page = lambda *args: ([post("own-1", "own", 110),
             dict(post("peer-1", created=120), text="![:Person](alice) " * 6)], "")
         result = self.adapter.context(self.adapter.normalize(post()))
@@ -608,7 +609,7 @@ class SessionTests(unittest.TestCase):
 
     def test_source_mentions_render_even_when_history_fails(self):
         self.adapter.names = {"peer": "Example Sender", "alice": "Example Alice"}
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         with patch.object(self.adapter, "posts_page", side_effect=WorkerError("provider_http_403")):
             result = self.adapter.context(self.adapter.normalize(dict(post(), text="Hi ![:Person](alice)")))
         self.assertEqual(result["source"]["text"], "Hi @Example Alice")
@@ -649,7 +650,7 @@ class SessionTests(unittest.TestCase):
         def api(method, path):
             calls.append((method, path))
             if path == "/team-messaging/v1/chats/chat":
-                return {"id": "chat", "type": "Team"}
+                return {"id": "chat", "type": "Team", "name": "Example Chat"}
             if path == "/team-messaging/v1/chats/chat/posts/parent-post":
                 return root
             if path.startswith("/team-messaging/v1/chats/chat/threads/thread-key/posts?"):
@@ -669,7 +670,7 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(any(path.startswith("/team-messaging/v1/chats/chat/posts?") for _, path in calls))
 
     def test_short_thread_keeps_parent_and_reports_actual_message_count(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team", "name": "Example Chat"}
         self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
         self.adapter.thread_posts_page = lambda *args: ([post(threadId="thread-key", parentPostId="parent-post")], "")
         self.adapter.get_post = lambda cid, pid: post("parent-post", "own", 110, threadId="thread-key", isParent=True)
@@ -678,7 +679,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual([p["message_id"] for p in result["messages"]], ["parent-post"])
 
     def test_incomplete_thread_page_does_not_bridge_parent_across_unknown_history(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Team", "name": "Example Chat"}
         self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
         self.adapter.cfg = replace(self.cfg, session_context_max_pages=1)
         self.adapter.thread_posts_page = lambda *args: ([post("peer-2", created=140, threadId="thread-key", parentPostId="root")], "older")
@@ -744,7 +745,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.store.db.execute("SELECT token FROM session_recovery").fetchone()[0], "older")
 
     def test_history_limit_preserves_messages_without_speaker_turn_requirement(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"own": "Example Worker", "peer": "Example Sender"}
         self.adapter.cfg = replace(self.cfg, session_context_max_pages=1)
         self.adapter.posts_page = lambda *args: ([post("own-1", "own", 110), post("peer-1", created=120),
@@ -754,7 +755,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(result["status"], "retrieval_limit")
 
     def test_mocked_full_incoming_queue_context_draft_ack_flow_never_sends(self):
-        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct"}
+        self.adapter.chat.api = lambda *args: {"id": "chat", "type": "Direct", "name": "Example Chat"}
         self.adapter.names = {"peer": "Example Sender"}
         self.adapter.posts_page = lambda *args: ([], "")
         def queue(argv, **kwargs):

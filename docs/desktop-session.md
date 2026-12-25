@@ -202,14 +202,19 @@ take precedence. Stored source text and direct-mention scope matching retain the
 original redacted markup. No model call is used for name resolution.
 
 Successful lookups are cached for 24 hours across CLI invocations. Failures are
-cached for five minutes and remain visible in warnings. Each context request
-makes at most 32 uncached person/Team name lookups shared by source and history.
+cached for five minutes and remain visible in warnings. Chat labels and Team
+mentions share cached metadata, including verified chat type and member IDs.
+Legacy title-only chat entries are refreshed. Each context request makes at most
+32 uncached metadata and person-name GETs shared by the chat title, members,
+source, and history. History GETs are outside this name-lookup budget.
 For a batch, this limit applies to each thread scope and is shared by its history
 and all incoming sources. Different scopes share the persistent name cache.
 Rendered history is checked against the character limit again after expansion.
 A name-lookup HTTP 429 pauses further uncached name requests for five minutes
 across CLI invocations. Unknown names, lookup failures, and lookup limits produce
-readable Person/Team ID fallbacks. Malformed mention markup is neutralized and
+readable Person/Team ID fallbacks. Metadata failure does not block an independent
+history read, and sanitized metadata errors remain visible on cache hits.
+Malformed mention markup is neutralized and
 reported without using it as an API path. Provider-returned IDs must match the
 requested IDs. Name-cache records are private local state and belong outside Git.
 
@@ -231,7 +236,12 @@ RingCentral chat links use the native route `rcapp://l/messages/CHAT_ID`.
 The backend supplies `chat_url` and a complete `chat_link_markdown`, for example
 `[Example Group](rcapp://l/messages/example-chat)`. The session copies that field
 verbatim. The label uses the configured conversation name first, then the provider
-chat name, with `Chat ID` as the fallback when no name is available. Labels are
+chat name. Unnamed Direct, Group, and Personal chats use member names in provider
+order, deduplicated by person ID and joined with ` — `. Missing person names use
+readable person IDs. Invalid, missing, or truncated member information produces
+an incomplete-name warning. `Chat ID` is the fallback when no title is available.
+Configured/person name overrides apply immediately without caching derived titles.
+Only metadata verified as Direct enables direct-chat history scope. Labels are
 redacted, normalized to one line, and escaped for Markdown/HTML. The context heading
 uses the same conversation name. Generating a link performs no navigation or send.
 Opening it requires an installed application registered for `rcapp` and a client

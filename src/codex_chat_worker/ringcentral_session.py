@@ -2,6 +2,7 @@
 
 from datetime import datetime
 import json
+import math
 import re
 import time
 import unicodedata
@@ -46,67 +47,192 @@ class RingCentralSessionAdapter:
                 value = json.loads(self.store.meta(key, "null"))
             except (TypeError, ValueError):
                 value = None
+        now = self.clock()
         if (isinstance(value, dict) and isinstance(value.get("expires_at"), (int, float))
-                and self.clock() < value["expires_at"] <= self.clock() + NAME_TTL
+                and now < value["expires_at"] <= now + NAME_TTL
                 and isinstance(value.get("name"), str) and len(value["name"]) <= 200
                 and isinstance(value.get("failed"), bool)):
             self.name_cache[key] = value
             return value
         return None
 
-    def _cache(self, key, name, failed=False):
+    def _cache(self, key, name, failed=False, **fields):
         entry = {"name": name, "failed": failed,
-                 "expires_at": self.clock() + (NAME_FAILURE_TTL if failed else NAME_TTL)}
+                 "expires_at": self.clock() + (NAME_FAILURE_TTL if failed else NAME_TTL), **fields}
         self.name_cache[key] = entry
         if self.store is not None:
             with self.store.db:
                 self.store.set_meta(key, json.dumps(entry))
+        return entry
 
-    def _name(self, kind, identifier, warnings):
+    @staticmethod
+    def _name_id(identifier, warnings):
         try:
             provider_id(identifier)
             if identifier in {".", ".."}:
                 raise WorkerError("invalid_provider_identifier")
+            return True
         except WorkerError:
             warnings.add("invalid_provider_mention")
-            return kind + " invalid ID"
-        overrides = self.names if kind == "Person" else self.cfg.session_conversation_names
-        configured = self.guard.redact(plain_name(overrides.get(identifier, "")))
+            return False
+
+    def _lookup_allowed(self, warnings):
+        if self.name_lookups >= NAME_LOOKUP_LIMIT:
+            warnings.add("name_lookup_limit")
+            return False
+        if self._cached("session.name.cooldown") is not None:
+            warnings.add("name_lookup_rate_limited")
+            return False
+        self.name_lookups += 1
+        return True
+
+    @staticmethod
+    def _valid_request_error(detail):
+        return (isinstance(detail, dict) and (not detail or (
+            set(detail) == {"http_status", "request", "provider_code", "reason", "retry_at", "deferred"}
+            and type(detail.get("http_status")) is int and 400 <= detail["http_status"] <= 599
+            and detail.get("request") == "get_chat_info"
+            and isinstance(detail.get("provider_code"), str)
+            and (not detail["provider_code"] or re.fullmatch(r"[A-Z][A-Z0-9_-]{1,63}", detail["provider_code"]))
+            and detail.get("reason") in ("team_membership_required", "rate_limited", "provider_rejected")
+            and type(detail.get("retry_at")) in (int, float)
+            and math.isfinite(detail["retry_at"]) and detail["retry_at"] >= 0
+            and isinstance(detail.get("deferred"), bool))))
+
+    def _lookup_failure(self, error, warnings, request):
+        # Persist diagnostic codes only, never arbitrary provider response text.
+        code = str(error)
+        code = code if re.fullmatch(r"provider_[a-z0-9_]{1,80}", code) else "provider_name_unavailable"
+        detail = {}
+        if isinstance(error, ProviderHTTPError):
+            raw = error.details()
+            detail = {"http_status": error.status, "request": request,
+                      "provider_code": raw["provider_code"] if re.fullmatch(
+                          r"[A-Z][A-Z0-9_-]{1,63}", raw["provider_code"]) else "",
+                      "reason": raw["reason"], "retry_at": raw["retry_at"], "deferred": raw["deferred"]}
+        if code == "provider_http_429":
+            self._cache("session.name.cooldown", "", failed=True)
+            warnings.add("name_lookup_rate_limited")
+        return code, detail
+
+    def _plain(self, name):
+        return plain_name(self.guard.redact(plain_name(self.guard.redact(name))))
+
+    def _person_name(self, identifier, warnings):
+        if not self._name_id(identifier, warnings):
+            return "Person invalid ID"
+        configured = self._plain(self.names.get(identifier, ""))
         if configured:
-            return display_name(configured)
-        key = "session.name." + kind + "." + identifier
+            return configured
+        key = "session.name.Person." + identifier
         entry = self._cached(key)
         if entry is None:
-            if self.name_lookups >= NAME_LOOKUP_LIMIT:
-                warnings.add("name_lookup_limit")
-                return display_name(kind + " " + identifier)
-            # A rate limit stops further name requests across local CLI invocations.
-            cooldown = self._cached("session.name.cooldown")
-            if cooldown is not None:
-                warnings.add("name_lookup_rate_limited")
-                return display_name(kind + " " + identifier)
-            self.name_lookups += 1
+            if not self._lookup_allowed(warnings):
+                return "Person " + identifier
             try:
-                resource = "persons" if kind == "Person" else "chats"
-                value = self.chat.api("GET", "/team-messaging/v1/" + resource + "/" + quote(identifier, safe=""))
-                if str(value.get("id")) != identifier:
+                value = self.chat.api("GET", "/team-messaging/v1/persons/" + quote(identifier, safe=""))
+                if not isinstance(value, dict) or str(value.get("id")) != identifier:
                     raise WorkerError("provider_name_identity_mismatch")
-                parts = [value.get(k) or "" for k in (("firstName", "lastName") if kind == "Person" else ("name",))]
+                parts = [value.get(k) or "" for k in ("firstName", "lastName")]
                 if any(not isinstance(part, str) for part in parts):
                     raise WorkerError("invalid_provider_name")
-                name = self.guard.redact(plain_name(self.guard.redact(" ".join(parts))))
+                name = self._plain(" ".join(parts))
                 if not name:
                     raise WorkerError("provider_name_unavailable")
-                self._cache(key, name)
+                entry = self._cache(key, name)
             except WorkerError as error:
-                self._cache(key, "", failed=True)
-                if str(error) == "provider_http_429":
-                    self._cache("session.name.cooldown", "", failed=True)
-                    warnings.add("name_lookup_rate_limited")
-            entry = self.name_cache[key]
+                self._lookup_failure(error, warnings, "get_person_info")
+                entry = self._cache(key, "", failed=True)
         if entry["failed"]:
-            warnings.add(kind.lower() + "_lookup_failed")
-        return display_name(self.guard.redact(entry["name"] or kind + " " + identifier))
+            warnings.add("person_lookup_failed")
+        return self._plain(entry["name"]) or "Person " + identifier
+
+    def _chat_info(self, identifier, warnings, errors=None):
+        empty = {"name": "", "failed": True, "chat_type": "", "members": [],
+                 "members_incomplete": True, "error": "", "request_error": {}}
+        if not self._name_id(identifier, warnings):
+            return empty
+        key = "session.name.Team." + identifier
+        entry = self._cached(key)
+        # Refresh legacy title-only entries so direct-chat scope and member titles
+        # can never depend on which presentation performed the first lookup.
+        if entry is not None and not (
+                isinstance(entry.get("chat_type"), str)
+                and entry["chat_type"] in {"", "everyone", "team", "group", "direct", "personal"}
+                and isinstance(entry.get("members"), list) and len(entry["members"]) <= NAME_LOOKUP_LIMIT
+                and all(isinstance(m, str) and re.fullmatch(r"[A-Za-z0-9_.:@-]{1,200}", m)
+                        and m not in {".", ".."} for m in entry["members"])
+                and len(set(entry["members"])) == len(entry["members"])
+                and isinstance(entry.get("members_incomplete"), bool)
+                and isinstance(entry.get("error"), str)
+                and (not entry["error"] or re.fullmatch(r"provider_[a-z0-9_]{1,80}", entry["error"]))
+                and self._valid_request_error(entry.get("request_error"))):
+            entry = None
+        if entry is None:
+            if not self._lookup_allowed(warnings):
+                return empty
+            try:
+                value = self.chat.api("GET", "/team-messaging/v1/chats/" + quote(identifier, safe=""))
+                if not isinstance(value, dict) or str(value.get("id")) != identifier:
+                    raise WorkerError("provider_conversation_mismatch")
+                name = value.get("name") or ""
+                if not isinstance(name, str):
+                    raise WorkerError("invalid_provider_name")
+                name = self._plain(name)
+                kind = str(value.get("type", "")).casefold()
+                kind = kind if kind in {"everyone", "team", "group", "direct", "personal"} else ""
+                members, incomplete = [], False
+                if not name and kind in {"direct", "group", "personal"}:
+                    raw = value.get("members")
+                    incomplete = not isinstance(raw, list) or not raw or len(raw) > NAME_LOOKUP_LIMIT
+                    for member in (raw[:NAME_LOOKUP_LIMIT] if isinstance(raw, list) else []):
+                        mid = member.get("id") if isinstance(member, dict) else None
+                        if not isinstance(mid, str) or not self._name_id(mid, warnings):
+                            incomplete = True
+                        elif mid not in members:
+                            members.append(mid)
+                entry = self._cache(key, name, chat_type=kind, members=members,
+                                    members_incomplete=incomplete, error="", request_error={})
+            except WorkerError as error:
+                code, detail = self._lookup_failure(error, warnings, "get_chat_info")
+                entry = self._cache(key, "", failed=True, chat_type="", members=[],
+                                    members_incomplete=True, error=code, request_error=detail)
+        if entry["failed"]:
+            warnings.add("team_lookup_failed")
+            if entry["error"]:
+                warnings.add(entry["error"])
+            if errors is not None and entry["request_error"] and entry["request_error"] not in errors:
+                errors.append(entry["request_error"])
+        return entry
+
+    def _conversation_title(self, identifier, info, warnings, fallback="Chat"):
+        configured = self._plain(self.cfg.session_conversation_names.get(identifier, ""))
+        if configured:
+            return configured
+        if info["name"]:
+            return self._plain(info["name"])
+        if info["chat_type"] in {"direct", "group", "personal"}:
+            members = [self._person_name(mid, warnings) for mid in info["members"]]
+            if info["members_incomplete"] or any(name == "Person " + mid for name, mid in zip(members, info["members"])):
+                warnings.add("conversation_name_incomplete")
+            if members:
+                title = " — ".join(members)
+                if len(title) > 200:
+                    warnings.add("conversation_name_incomplete")
+                return self._plain(title)
+        warnings.add("conversation_name_unavailable")
+        return fallback + " " + identifier
+
+    def _name(self, kind, identifier, warnings):
+        if kind == "Person":
+            return display_name(self._person_name(identifier, warnings))
+        if not self._name_id(identifier, warnings):
+            return "Team invalid ID"
+        configured = self._plain(self.cfg.session_conversation_names.get(identifier, ""))
+        if configured:
+            return display_name(configured)
+        info = self._chat_info(identifier, warnings)
+        return display_name(self._conversation_title(identifier, info, warnings, "Team"))
 
     def _mentions(self, text, warnings):
         def replace(match):
@@ -211,7 +337,6 @@ class RingCentralSessionAdapter:
         self.name_lookups = 0
         cid, anchor = source["conversation_id"], source["created_at"]
         warnings, records, tokens, errors = set(), {}, set(), []
-        scope, title = "unavailable", self.cfg.session_conversation_names.get(cid, "Chat " + cid)
         zone = ZoneInfo(self.cfg.session_display_timezone)
         # Freeze the date once so a slow read crossing midnight is consistent.
         now = self.clock()
@@ -225,14 +350,12 @@ class RingCentralSessionAdapter:
         _, policy = selection()
         requested = policy["requested_messages"]
         token, exhausted, pages = "", False, 0
+        chat = self._chat_info(cid, warnings, errors)
+        title = self._conversation_title(cid, chat, warnings)
+        direct = chat["chat_type"] == "direct"
+        thread = source.get("thread_id", "")
+        scope = "thread" if thread else ("direct_chat" if direct else "chat")
         try:
-            chat = self.chat.api("GET", "/team-messaging/v1/chats/" + quote(provider_id(cid), safe=""))
-            if str(chat.get("id")) != cid:
-                raise WorkerError("provider_conversation_mismatch")
-            title = self.cfg.session_conversation_names.get(cid) or chat.get("name") or title
-            direct = str(chat.get("type", "")).casefold() == "direct"
-            thread = source.get("thread_id", "")
-            scope = "thread" if thread else ("direct_chat" if direct else "chat")
             parent = source.get("parent_post_id") or (source["message_id"] if source.get("is_parent") else "")
 
             def include(value):

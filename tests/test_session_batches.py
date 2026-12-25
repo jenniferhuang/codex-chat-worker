@@ -334,9 +334,11 @@ class SessionBatchTests(unittest.TestCase):
         events[0]["source"]["text"] = " ".join(f"![:Person](synthetic-{index})" for index in range(32))
         events[2]["source"]["text"] = "![:Person](synthetic-over-limit)"
         lookups = []
+        metadata_lookups = []
         def api(method, path):
             self.assertEqual(method, "GET")
             if path == "/team-messaging/v1/chats/chat":
+                metadata_lookups.append(path)
                 return {"id": "chat", "name": "Example Chat", "type": "Team"}
             lookups.append(path.rsplit("/", 1)[-1])
             return {"id": lookups[-1], "firstName": "Example", "lastName": "Person"}
@@ -344,7 +346,9 @@ class SessionBatchTests(unittest.TestCase):
         with (patch.object(adapter.chat, "api", side_effect=api),
               patch.object(adapter, "thread_posts_page", return_value=([], ""))):
             value = batch_payload(adapter, events)
-        self.assertEqual(len(lookups), 32)
+        self.assertEqual(len(metadata_lookups), 1)
+        self.assertEqual(len(lookups), 31)
+        self.assertEqual(len(metadata_lookups) + len(lookups), 32)
         self.assertNotIn("synthetic-over-limit", lookups)
         self.assertEqual([item["message_id"] for item in value["items"]], ["a", "b", "c"])
         self.assertIn("name_lookup_limit", value["contexts"][0]["warnings"])
