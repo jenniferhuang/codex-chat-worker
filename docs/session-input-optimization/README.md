@@ -2,8 +2,15 @@
 
 The December 26, 2026 [compact-reader follow-up](compact-reader-report.md)
 records a further notice reduction, provider-event handling repair, checkout
-tests, and existing live 10-minute batching evidence. Earlier deployment
-accounts below remain historical records.
+tests, and existing live 10-minute batching evidence. Its
+[deployment record](compact-reader-deployment.json) supersedes the runtime
+accounts below. The current receiver uses the pushed implementation commit
+`c92dd7160b1264cf05ce35261f8a4c17ce710c81`, preserves the existing state and
+600-second interval, and remains draft-only. The configured-path notice is
+46.74% shorter. The [installed-runtime verification](compact-reader-installed-runtime.json)
+passed 200 tests and a complete 600.044-second isolated timing check, with all
+19 package files matching the deployment manifest. Earlier deployment accounts
+below remain historical records.
 
 ## Delivery status
 

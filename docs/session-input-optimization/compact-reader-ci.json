@@ -1,0 +1,48 @@
+{
+  "source_commit": "c92dd7160b1264cf05ce35261f8a4c17ce710c81",
+  "event": "push",
+  "workflow": "offline-checks",
+  "run_id": 51890423617,
+  "status": "completed",
+  "conclusion": "success",
+  "url": "https://github.com/jenniferhuang/codex-chat-worker/actions/runs/51890423617",
+  "jobs": [
+    {
+      "python": "3.11",
+      "conclusion": "success"
+    },
+    {
+      "python": "3.14",
+      "conclusion": "success"
+    }
+  ],
+  "verified_steps": [
+    "unittest discovery",
+    "repository scan",
+    "local demo"
+  ],
+  "source": "GitHub connector workflow run and job queries",
+  "verification_tool": {
+    "commit": "6ded6ec4e2fe29c96393325ac6bd0f9a6976e754",
+    "run_id": 51891809005,
+    "status": "completed",
+    "conclusion": "success",
+    "url": "https://github.com/jenniferhuang/codex-chat-worker/actions/runs/51891809005",
+    "jobs": [
+      {
+        "python": "3.11",
+        "conclusion": "success"
+      },
+      {
+        "python": "3.14",
+        "conclusion": "success"
+      }
+    ],
+    "verified_steps": [
+      "unittest discovery",
+      "repository scan",
+      "local demo"
+    ],
+    "source": "GitHub connector workflow run and job queries"
+  }
+}

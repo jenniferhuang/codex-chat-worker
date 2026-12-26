@@ -1,0 +1,52 @@
+{
+  "checked_at": "2026-12-26T03:50:59.490946+00:00",
+  "release": "0.1.2-c92dd7160b12",
+  "receiver": {
+    "running": true,
+    "matching_process_count": 1,
+    "launchd_and_process_pid_match": true,
+    "runtime_matches": true,
+    "fresh_subscription": true,
+    "connection": "subscribed",
+    "last_error": null,
+    "last_recovery_error": null
+  },
+  "config": {
+    "only_reader_command_added": true,
+    "draft_only": true,
+    "external_delivery_disabled": true,
+    "delivery_interval_seconds": 600,
+    "batch_messages": 100,
+    "selected_chat_count": 12,
+    "credential_reference_destination_scopes_unchanged": true
+  },
+  "supervisor": {
+    "original_program_preserved": true,
+    "environment_preserved": true,
+    "only_virtualenv_argument_and_working_directory_changed": true
+  },
+  "reader": {
+    "matches_committed_generator": true,
+    "owner_matches": true,
+    "mode": "0700",
+    "shell_syntax_valid": true,
+    "rejected_invalid_invocations": 7,
+    "real_inbox_read_or_ack_invoked_for_testing": false
+  },
+  "sqlite_integrity": "ok",
+  "delivery_timers_still_unchanged": true,
+  "observation": {
+    "new_inbox_events_since_activation": 0,
+    "new_batches_since_activation": 0,
+    "provider_event_counts": {
+      "ignored_non_added": 0,
+      "ignored_service": 18,
+      "normalized": 4,
+      "rejected": 0
+    },
+    "fresh_live_burst_observed": false,
+    "injected_live_events": 0
+  },
+  "communication_content_writes_performed": false,
+  "passed": true
+}

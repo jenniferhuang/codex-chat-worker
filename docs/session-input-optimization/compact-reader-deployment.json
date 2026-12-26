@@ -1,0 +1,75 @@
+{
+  "activated_at": "2026-12-26T03:33:25.417018+00:00",
+  "checked_at": "2026-12-26T03:33:32.264017+00:00",
+  "release": "0.1.2-c92dd7160b12",
+  "source_commit": "c92dd7160b1264cf05ce35261f8a4c17ce710c81",
+  "source_committed_and_pushed": true,
+  "public_package_release_created": false,
+  "receiver": {
+    "matching_process_count": 1,
+    "pid": 75040,
+    "runtime_matches": true,
+    "fresh_subscription": true,
+    "connection": "subscribed",
+    "last_error": null,
+    "last_recovery_error": null
+  },
+  "config": {
+    "only_reader_command_added": true,
+    "draft_only": true,
+    "external_delivery_disabled": true,
+    "delivery_interval_seconds": 600,
+    "batch_messages": 100,
+    "selected_chat_count": 12,
+    "credential_references_unchanged": true,
+    "destination_and_scopes_unchanged": true
+  },
+  "state_preservation": {
+    "session_inbox": {
+      "before_count": 184,
+      "after_count": 184,
+      "prior_rows_removed": 0,
+      "immutable_rows_changed": 0
+    },
+    "session_batches": {
+      "before_count": 17,
+      "after_count": 17,
+      "prior_rows_removed": 0,
+      "immutable_rows_changed": 0
+    },
+    "session_batch_members": {
+      "before_count": 49,
+      "after_count": 49,
+      "prior_rows_removed": 0,
+      "immutable_rows_changed": 0
+    },
+    "messages": {
+      "before_count": 0,
+      "after_count": 0,
+      "prior_rows_removed": 0,
+      "immutable_rows_changed": 0
+    },
+    "drafts": {
+      "before_count": 0,
+      "after_count": 0,
+      "prior_rows_removed": 0,
+      "immutable_rows_changed": 0
+    }
+  },
+  "protected_metadata_unchanged": true,
+  "delivery_timers_unchanged": true,
+  "sqlite_integrity": "ok",
+  "local_setup_changed_inbox_state": false,
+  "notice": {
+    "actual_path_before_characters": 383,
+    "actual_path_after_characters": 204,
+    "reduction_percent": 46.74,
+    "synthetic_batch_reference": true,
+    "real_notice_queued_for_test": false,
+    "runtime_and_config_paths_absent": true,
+    "destination_session_id_absent": true
+  },
+  "communication_content_writes_performed": false,
+  "injected_live_events": 0,
+  "passed": true
+}

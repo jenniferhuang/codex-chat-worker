@@ -69,6 +69,14 @@ A filesystem symlink points two paths at the same files; a web hyperlink does no
 
 An external supervisor such as launchd must invoke the chosen environment's executable with an absolute path and supply private settings and credentials. The package does not install a launch agent, register a Codex desktop session, or migrate another receiver's database.
 
+An existing macOS LaunchAgent can have a native Python Program distinct from
+the virtual environment path in ProgramArguments. The
+[December 26 deployment](session-input-optimization/compact-reader-report.md)
+preserved that established Program and its environment while switching the
+virtual environment argument and working directory. A local doctor check
+alone did not establish that the restarted service could access its credential
+source. Its fresh provider subscription was verified separately.
+
 Use one receiver per state directory and avoid overlapping receivers for the same scope. Before replacing another implementation, verify the required receive transport, mention coverage, draft triggers, review path, and agent-session behavior. Version 0.1.2 includes selected-chat REST polling and isolated agent calls, plus an optional draft-only existing-session receiver with WebSocket reception, REST gap recovery, and direct mentions in visible chats. Follow [existing-session setup](desktop-session.md) to configure its separate inbox and session binding. Keep approval mode set to draft and delivery disabled for that receiver.
 
 Downgrades and database migrations are not guaranteed by this preview.
