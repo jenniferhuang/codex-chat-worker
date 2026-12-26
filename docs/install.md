@@ -1,5 +1,11 @@
 # Install a release
 
+The 0.1.3 source adds an opt-in
+[isolated short-session profile](desktop-session.md#isolated-short-session-profile).
+See the [0.1.3 notes](releases/v0.1.3.md) for limits and upgrade considerations.
+The commands below target the v0.1.2 artifacts. Use 0.1.3 artifact names only
+after that tag has been published and its checksums verified.
+
 The v0.1.2 preview supports Python 3.11+ on macOS and Linux. GitHub Releases provides a wheel, a source distribution, and SHA256SUMS. This project is not published to PyPI.
 
 ## Install the wheel
@@ -18,7 +24,9 @@ The final command should print 0.1.2. The demo is offline. No messaging credenti
 
 ~~~bash
 ~/.local/share/codex-chat-worker/venv/bin/python -m pip install "./codex_chat_worker-0.1.2-py3-none-any.whl[session]"
-~~~ Codex is a separate executable required for live drafting.
+~~~
+
+Codex is a separate executable required for live drafting.
 
 Codex selection and updates are separate from installing or upgrading this Python package. See [Select and upgrade Codex](codex-runtime.md). Version 0.1.2 includes an optional exact CLI version pin, `agent-info`, and path/version details in `doctor`. Older v0.1.1 profiles must omit `expected_version` until upgraded.
 

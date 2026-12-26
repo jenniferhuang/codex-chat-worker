@@ -61,6 +61,19 @@ A sandbox is one defense. Use a dedicated OS account or container with appropria
 
 ## Processing and consistency
 
+The opt-in [isolated short-session profile](desktop-session.md#isolated-short-session-profile)
+claims a durable budget reservation, renders context in backend code, and runs
+one ephemeral native execution through a single-attempt loopback broker. Only
+bounded, truncated draft text reaches the no-tools model request. The complete
+rendered payload and validated drafts remain in local reviews. This profile
+enforces weekday work hours, denies communication writes, and never resumes a
+desktop thread. Failed batches are terminal. Unknown accounting or interrupted
+execution persistently blocks new reservations. Its limits and in-flight request
+limitations are documented in the configuration guide.
+
+The following queue behavior describes the legacy existing-session path with
+`session.isolated_drafts = false`.
+
 The optional [existing-session receiver](desktop-session.md) uses a separate
 draft-only inbox and queues short trusted local batch notices. The first batch
 per conversation is eligible immediately. Later batches wait at least 600 seconds

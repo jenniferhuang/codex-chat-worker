@@ -14,6 +14,13 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .credential_source import load_credentials
 from .models import Message, WorkerError
 from .provider_http import ProviderState, request_kind
+from .work_window import require_open
+
+
+HTTP_TIMEOUT = 30
+ISOLATED_POST_PATHS = frozenset({
+    "/restapi/oauth/token", "/restapi/oauth/wstoken",
+})
 
 
 def provider_id(value):
@@ -45,7 +52,7 @@ class HTTPTransport:
     def request(self, method, url, headers, data=None):
         request = Request(url, data=data, headers=headers, method=method)
         try:
-            with self.opener.open(request, timeout=30) as response:
+            with self.opener.open(request, timeout=HTTP_TIMEOUT) as response:
                 body = response.read(2_000_001)
                 if len(body) > 2_000_000:
                     raise WorkerError("provider_response_too_large")
@@ -72,21 +79,31 @@ class RingCentralAdapter:
     def attach_store(self, store):
         self.state = ProviderState(store.db)
 
+    def _require_request_allowed(self, method, path):
+        require_open(self.cfg, self.wall_clock(), margin=HTTP_TIMEOUT)
+        if (self.cfg.session_isolated_drafts and method != "GET"
+                and not (method == "POST" and path in ISOLATED_POST_PATHS)):
+            raise WorkerError("isolated_provider_write_denied")
+
     def _request(self, method, path, headers, data=None, auth=False):
+        self._require_request_allowed(method, path)
         kind = request_kind(method, path)
         self.state.check(kind, self.wall_clock())
+        self._require_request_allowed(method, path)
         response = self.transport.request(method, self.cfg.server + path, headers, data)
         status, value = response
         failure = self.state.observe(kind, status, value, getattr(response, "headers", {}), self.wall_clock(), auth)
         return status, value, failure
 
     def check_environment(self):
+        require_open(self.cfg, self.wall_clock(), margin=HTTP_TIMEOUT)
         credentials = load_credentials(self.cfg)
         for value in (credentials.client_id, credentials.client_secret, credentials.jwt):
             self.guard.add(value)
         return credentials
 
     def authenticate(self):
+        self._require_request_allowed("POST", "/restapi/oauth/token")
         credentials = self.check_environment()
         client_id, secret, assertion = credentials.client_id, credentials.client_secret, credentials.jwt
         basic = base64.b64encode((client_id + ":" + secret).encode()).decode()
@@ -107,6 +124,7 @@ class RingCentralAdapter:
         self.guard.add(token)
 
     def api(self, method, path, payload=None, allow_missing=False):
+        self._require_request_allowed(method, path)
         self.state.check(request_kind(method, path), self.wall_clock())
         if not self.token or self.clock() >= self.expires:
             self.authenticate()
@@ -202,6 +220,7 @@ class RingCentralAdapter:
 
     def send(self, conversation_id, text):
         provider_id(conversation_id)
+        self._require_request_allowed("POST", "/team-messaging/v1/chats/" + conversation_id + "/posts")
         if conversation_id not in self.cfg.conversation_ids or not self.cfg.delivery_enabled:
             raise WorkerError("delivery_not_enabled_for_chat")
         self.guard.check_output(text)
