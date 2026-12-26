@@ -1,5 +1,10 @@
 # Architecture
 
+Existing-session queue notices can use a trusted local `session.reader_command`
+bound to the installed runtime and private profile. Source data stays outside
+command arguments. The optional launcher permits only inbox read/ack commands,
+and the batch reference remains in the visible notice.
+
 ## Purpose
 
 Codex Chat Worker gives a native agent a controlled way to assist with workplace conversations. It receives selected messages, maintains context, identifies questions, improves the question wording, prepares evidence-linked answers, and watches for later responses. Publishing is a separate, durable operation governed by policy.
@@ -93,6 +98,10 @@ never-queued events become `summarized` in the same transaction that saves their
 summary. They make no provider or model call, and are inspected locally through
 `session-alerts`. Unknown templates retain ordinary draft routing. The option is
 disabled by default, and automatic display in Codex is unimplemented.
+The live receiver excludes non-added notifications before validating new-post
+fields. Rejected events retain only bounded field-type diagnostics and fixed
+validation codes. Local inbox failures propagate independently of provider
+validation. These diagnostics are durable in the existing account-bound store.
 Its queue states
 are separate from publication approval. The numbered steps below describe the
 default isolated-agent and approval/outbox workflow.

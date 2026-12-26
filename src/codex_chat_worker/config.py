@@ -44,6 +44,7 @@ class Config:
     session_queue_executable: str = "codex"
     session_queue_home: Path | None = None
     session_workdir: Path | None = None
+    session_reader_command: tuple[str, ...] = ()
     session_direct_mentions: bool = False
     session_delivery_interval_seconds: int = 600
     session_batch_messages: int = 100
@@ -122,6 +123,11 @@ class Config:
         for value in (self.session_queue_home, self.session_workdir):
             if value is not None and (not isinstance(value, Path) or not value.is_absolute()):
                 raise WorkerError("invalid_session_path")
+        if (not isinstance(self.session_reader_command, tuple)
+                or any(not isinstance(arg, str) or not arg or "\x00" in arg or len(arg) > 4096
+                       for arg in self.session_reader_command)
+                or (self.session_reader_command and not Path(self.session_reader_command[0]).is_absolute())):
+            raise WorkerError("invalid_session_reader_command")
         for mapping in (self.session_person_names, self.session_conversation_names):
             if not isinstance(mapping, dict) or any(
                     not isinstance(k, str) or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,200}", k)
@@ -154,7 +160,7 @@ def load_config(path):
                       "timeout_seconds": "agent_timeout"},
             "hooks": {"command": "hook_command", "timeout_seconds": "hook_timeout"},
             "session": {name: "session_" + name for name in (
-                "thread_id", "queue_executable", "queue_home", "workdir", "direct_mentions",
+                "thread_id", "queue_executable", "queue_home", "workdir", "reader_command", "direct_mentions",
                 "delivery_interval_seconds", "batch_messages",
                 "context_messages", "context_older_messages", "context_max_pages",
                 "display_timezone", "person_names", "conversation_names", "local_alert_senders")},
@@ -173,7 +179,8 @@ def load_config(path):
                     if type(value) is not int or not 2 <= value <= 5:
                         raise WorkerError("invalid_session_context_limit")
                     continue
-                if target in {"conversation_ids", "auto_conversation_ids", "auto_sender_ids", "hook_command"}:
+                if target in {"conversation_ids", "auto_conversation_ids", "auto_sender_ids", "hook_command",
+                              "session_reader_command"}:
                     if not isinstance(value, list):
                         raise WorkerError("invalid_configuration_list")
                     value = tuple(value)

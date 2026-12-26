@@ -20,6 +20,28 @@ MENTION = re.compile(r"!\[:(Person|Team)\]\(([^)\r\n]*)\)", re.IGNORECASE)
 NAME_TTL = 24 * 60 * 60
 NAME_FAILURE_TTL = 5 * 60
 NAME_LOOKUP_LIMIT = 32
+EVENT_ERRORS = frozenset({
+    "invalid_provider_identifier", "provider_conversation_mismatch", "invalid_provider_text",
+    "invalid_provider_message", "invalid_provider_mentions",
+})
+EVENT_FIELDS = ("id", "creatorId", "chatId", "groupId", "type", "eventType", "text",
+                "creationTime", "lastModifiedTime", "threadId", "parentPostId", "mentions")
+EVENT_OUTCOMES = ("normalized", "ignored_non_added", "ignored_service", "rejected")
+
+
+def event_shape(raw):
+    """Return a bounded diagnostic containing no provider values or identifiers."""
+    def kind(key):
+        if key not in raw:
+            return "missing"
+        value = raw[key]
+        if value is None:
+            return "null"
+        return {str: "string", bool: "boolean", int: "number", float: "number",
+                list: "array", dict: "object"}.get(type(value), "other")
+    event = raw.get("eventType", "missing")
+    return {"event_type": event if event in ("PostAdded", "PostChanged", "PostRemoved", "missing") else "other",
+            "fields": {key: kind(key) for key in EVENT_FIELDS}}
 
 
 def plain_name(value):
@@ -257,6 +279,10 @@ class RingCentralSessionAdapter:
     def normalize(self, raw, conversation=None):
         if not isinstance(raw, dict) or raw.get("type", "TextMessage") != "TextMessage":
             return None
+        # Edit/delete notifications can omit fields required by a new post.
+        # This receiver only drafts newly added posts, so exclude them first.
+        if raw.get("eventType", "PostAdded") != "PostAdded":
+            return None
         # Some service notifications have TextMessage type but no person actor.
         if raw.get("creatorId") is None:
             return None
@@ -282,6 +308,39 @@ class RingCentralSessionAdapter:
                 "text": message.text, "thread_id": thread, "parent_post_id": parent,
                 "is_parent": raw.get("isParent") is True, "directly_mentioned": mentioned,
                 "added": raw.get("eventType", "PostAdded") == "PostAdded"}
+
+    def _observe_event(self, raw, outcome, error=None):
+        if self.store is None:
+            return
+        key = "session.provider_events"
+        with self.store.db:
+            saved = json.loads(self.store.meta(key, "{}"))
+            counts = {name: saved.get("counts", {}).get(name, 0) for name in EVENT_OUTCOMES}
+            counts[outcome] += 1
+            saved["counts"] = counts
+            saved["last_observed_at"] = self.clock()
+            if outcome in {"rejected", "ignored_non_added"}:
+                detail = {**event_shape(raw), "observed_at": self.clock()}
+                if outcome == "rejected":
+                    detail["reason"] = str(error) if str(error) in EVENT_ERRORS else "invalid_provider_message"
+                saved["last_" + outcome] = detail
+            self.store.set_meta(key, json.dumps(saved, sort_keys=True))
+
+    def _receive_post(self, raw, accept, heartbeat):
+        try:
+            post = self.normalize(raw)
+        except WorkerError as error:
+            self._observe_event(raw, "rejected", error)
+            heartbeat("invalid_provider_event")
+            return
+        if post is None:
+            outcome = "ignored_non_added" if raw.get("eventType", "PostAdded") != "PostAdded" else "ignored_service"
+            self._observe_event(raw, outcome)
+            return
+        self._observe_event(raw, "normalized")
+        # Local inbox failures must reach the reconnect handler with their own
+        # error, rather than being misreported as invalid remote content.
+        accept(post, "websocket")
 
     def page(self, path, token="", count=100):
         params = {"recordCount": count}
@@ -494,12 +553,7 @@ class RingCentralSessionAdapter:
                     if subscribed:
                         for item in frame if isinstance(frame, list) else [frame]:
                             if isinstance(item, dict) and isinstance(item.get("body"), dict):
-                                try:
-                                    post = self.normalize(item["body"])
-                                    if post:
-                                        accept(post, "websocket")
-                                except WorkerError:
-                                    heartbeat("invalid_provider_event")
+                                self._receive_post(item["body"], accept, heartbeat)
                 if subscribed:
                     heartbeat()
                 maintenance()

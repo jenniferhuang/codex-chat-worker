@@ -153,7 +153,7 @@ def main(argv=None):
                     raise WorkerError("session_batch_changed_read_again")
                 display({"batch_id": args.id, "status": "ready",
                          "local_instructions": local_instructions(batch=True),
-                         "local_ack_command": [*command, "session-batch-ack", args.id], **value})
+                         "local_ack_command": [*inbox.command, "session-batch-ack", args.id], **value})
             elif args.command == "session-batch-ack":
                 display(inbox.batches.ack(args.id))
             elif args.command == "session-batch-reconcile":
@@ -174,7 +174,7 @@ def main(argv=None):
                         return 0
                     display({"event_id": args.id, "status": "ready",
                              "local_instructions": local_instructions(),
-                             "local_ack_command": [*command, "session-ack", args.id], **draft_payload(value)})
+                             "local_ack_command": [*inbox.command, "session-ack", args.id], **draft_payload(value)})
                 else:
                     display({"event_id": args.id, **value})
             elif args.command == "session-ack":

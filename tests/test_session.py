@@ -50,7 +50,8 @@ class SessionTests(unittest.TestCase):
         self.adapter = RingCentralSessionAdapter(RingCentralAdapter(self.cfg, self.guard), clock=lambda: self.now)
 
     def accept(self, raw=None):
-        return self.inbox.accept(self.adapter.normalize(raw or post()))
+        value = self.adapter.normalize(raw or post())
+        return self.inbox.accept(value) if value is not None else False
 
     def eid(self):
         return self.store.db.execute("SELECT id FROM session_inbox").fetchone()[0]
@@ -68,6 +69,63 @@ class SessionTests(unittest.TestCase):
     def test_senderless_service_notification_does_not_impersonate_a_person(self):
         self.assertIsNone(self.adapter.normalize(post(sender=None)))
         self.assertEqual(self.inbox.status()["events"], {})
+
+    def test_sparse_edit_delete_notifications_are_excluded_before_new_post_validation(self):
+        for event in ("PostChanged", "PostRemoved", "OtherEvent"):
+            raw = {"eventType": event, "creatorId": "peer", "text": None}
+            self.assertIsNone(self.adapter.normalize(raw))
+        with self.assertRaisesRegex(WorkerError, "invalid_provider"):
+            self.adapter.normalize({"eventType": "PostAdded", "creatorId": "peer"})
+
+    def test_event_diagnostics_retain_only_fixed_types_and_validation_reason(self):
+        self.adapter.store = self.store
+        accepted, errors = [], []
+        self.adapter._receive_post(dict(post(), text=None, extra="private-provider-value"),
+                                   lambda *args: accepted.append(args), errors.append)
+        report = self.inbox.status()["provider_events"]
+        self.assertEqual(report["counts"]["rejected"], 1)
+        detail = report["last_rejected"]
+        self.assertEqual(detail["reason"], "invalid_provider_text")
+        self.assertEqual(detail["fields"]["text"], "null")
+        self.assertEqual(detail["fields"]["groupId"], "missing")
+        for private in ("private-provider-value", "peer", "source", "Example message"):
+            self.assertNotIn(private, json.dumps(report))
+        self.assertEqual(errors, ["invalid_provider_event"])
+        self.assertEqual(accepted, [])
+        # An arbitrary exception string must never enter diagnostic storage.
+        with patch.object(self.adapter, "normalize", side_effect=WorkerError("private-error-detail")):
+            self.adapter._receive_post(post(), lambda *args: None, errors.append)
+        self.assertNotIn("private-error-detail", json.dumps(self.inbox.status()))
+
+    def test_event_diagnostics_survive_reopen_and_valid_posts_continue(self):
+        self.adapter.store = self.store
+        errors, accepted = [], []
+        self.adapter._receive_post({"eventType": "PostRemoved", "creatorId": "peer"},
+                                   lambda *args: accepted.append(args), errors.append)
+        self.adapter._receive_post(dict(post(), text=None), lambda *args: None, errors.append)
+        self.store.close()
+        self.store = Store(self.cfg.state_dir)
+        self.addCleanup(self.store.close)
+        self.inbox = SessionInbox(self.cfg, self.store, self.guard, self.command, clock=lambda: self.now)
+        adapter = RingCentralSessionAdapter(self.adapter.chat, self.store, clock=lambda: self.now)
+        adapter._receive_post(post(), self.inbox.accept, errors.append)
+        report = self.inbox.status()["provider_events"]
+        self.assertEqual(report["counts"], {"normalized": 1, "ignored_non_added": 1,
+                                            "ignored_service": 0, "rejected": 1})
+        self.assertEqual(report["last_ignored_non_added"]["event_type"], "PostRemoved")
+        self.assertEqual(report["last_rejected"]["reason"], "invalid_provider_text")
+        self.assertEqual(self.inbox.status()["events"], {"pending": 1})
+        self.assertEqual(accepted, [])
+
+    def test_local_accept_errors_are_not_classified_as_provider_validation_errors(self):
+        self.adapter.store = self.store
+        errors = []
+        def fail(*args):
+            raise WorkerError("local_inbox_failure")
+        with self.assertRaisesRegex(WorkerError, "local_inbox_failure"):
+            self.adapter._receive_post(post(), fail, errors.append)
+        self.assertEqual(errors, [])
+        self.assertEqual(self.inbox.status()["provider_events"]["counts"]["rejected"], 0)
 
     def test_redaction_dedup_restart_and_local_ack(self):
         self.assertTrue(self.accept(dict(post(), text="password=synthetic-only synthetic-private-value")))
@@ -793,6 +851,40 @@ class SessionTests(unittest.TestCase):
             self.adapter.stream(accept, lambda: state.update(confirmed=True), lambda *args: None, lambda: None, lambda: state["accepted"])
         self.assertTrue(state["closed"])
         self.assertEqual(self.inbox.show(self.eid())["source"]["transport"], "websocket")
+
+    def test_stream_skips_sparse_changes_reports_bad_added_and_accepts_next_post(self):
+        self.adapter.store = self.store
+        state = {"confirmed": False, "accepted": False}
+        errors = []
+        class Socket:
+            def send(_, value):
+                state["request"] = json.loads(value)[0]["messageId"]
+            def settimeout(_, value):
+                pass
+            def recv_data(_, **kwargs):
+                if not state["confirmed"]:
+                    return 1, json.dumps([{"messageId": state["request"], "type": "ClientResponse", "status": 200}])
+                return 1, json.dumps([{"body": raw} for raw in (
+                    {"eventType": "PostChanged", "creatorId": "peer", "text": None},
+                    {"eventType": "PostRemoved", "creatorId": "peer"},
+                    dict(post(), text=None), post(),
+                )])
+            def close(_):
+                state["closed"] = True
+        module = SimpleNamespace(create_connection=lambda *args, **kwargs: Socket(), WebSocketTimeoutException=TimeoutError,
+                                 ABNF=SimpleNamespace(OPCODE_CLOSE=8, OPCODE_TEXT=1, OPCODE_BINARY=2))
+        self.adapter.chat.api = lambda *args: {"uri": "wss://websocket.ringcentral.com/ws", "ws_access_token": "example-ephemeral"}
+        def accept(value, transport):
+            self.inbox.accept(value, transport)
+            state["accepted"] = True
+        with patch.dict("sys.modules", {"websocket": module}):
+            self.adapter.stream(accept, lambda: state.update(confirmed=True), lambda error=None: errors.append(error),
+                                lambda: None, lambda: state["accepted"])
+        self.assertTrue(state["closed"])
+        self.assertEqual([error for error in errors if error], ["invalid_provider_event"])
+        self.assertEqual(self.inbox.status()["provider_events"]["counts"], {
+            "normalized": 1, "ignored_non_added": 2, "ignored_service": 0, "rejected": 1})
+        self.assertEqual(self.inbox.status()["events"], {"pending": 1})
 
 
 if __name__ == "__main__":

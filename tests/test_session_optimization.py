@@ -149,6 +149,43 @@ class SessionOptimizationTests(unittest.TestCase):
         self.assertIn("local_ack_command exactly", local_instructions())
         self.assertIn("send, edit, react or acknowledge on the service", local_instructions())
 
+    def test_bound_reader_shortens_notice_and_preserves_destination_and_batch(self):
+        reader = ("/private/example/bin/chat-inbox",)
+        self.inbox = SessionInbox(replace(self.cfg, session_reader_command=reader), self.store,
+                                  SecretGuard([]), self.command, clock=lambda: 100)
+        calls = []
+        self.inbox.route_one(lambda argv, **kw: (calls.append(argv) or SimpleNamespace(returncode=0, stderr="")))
+        argv = calls[0]
+        notice = argv[argv.index("--message") + 1]
+        self.assertEqual(argv[argv.index("--thread") + 1], self.cfg.session_thread_id)
+        self.assertIn("/private/example/bin/chat-inbox session-batch-read " + self.eid, notice)
+        for omitted in (*self.command, self.cfg.session_thread_id, self.source["text"]):
+            self.assertNotIn(omitted, notice)
+        with patch.object(RingCentralAdapter, "check_environment"), \
+                patch.object(RingCentralAdapter, "api", lambda chat, method, path: self.api(chat, method, path)), \
+                patch.object(RingCentralSessionAdapter, "posts_page", return_value=([], "")):
+            code, value, _ = self.invoke("session-batch-read", self.inbox.cfg, self.eid)
+        self.assertEqual(code, 0)
+        self.assertEqual(value["local_ack_command"], [*reader, "session-batch-ack", self.eid])
+        self.assertEqual(self.invoke("session-batch-ack", self.inbox.cfg, self.eid)[1]["status"], "drafted")
+
+    def test_reader_command_loads_only_from_trusted_local_configuration(self):
+        profile = Path(self.temp.name) / "profile.toml"
+        profile.write_text('[worker]\nconversation_ids=["chat"]\n[session]\n'
+                           'reader_command=["/private/example/bin/chat-inbox"]\n')
+        self.assertEqual(load_config(profile).session_reader_command, ("/private/example/bin/chat-inbox",))
+        for command in (("relative-command",), ("/bin/example", ""), ("/bin/example", "bad\x00arg"),
+                        "/bin/example", ["/bin/example"]):
+            with self.subTest(command=command), self.assertRaisesRegex(WorkerError, "invalid_session_reader_command"):
+                replace(self.cfg, session_reader_command=command).validate()
+
+    def test_doctor_rejects_unavailable_configured_reader_before_queue_or_credentials(self):
+        from codex_chat_worker.session import check_queue
+        with patch("subprocess.run", side_effect=AssertionError("queue check forbidden")):
+            for path in (Path(self.temp.name) / "missing", Path(self.temp.name)):
+                with self.subTest(path=path), self.assertRaisesRegex(WorkerError, "session_reader_unavailable"):
+                    check_queue(replace(self.cfg, session_reader_command=(str(path),)))
+
     def configure_alert(self):
         self.inbox.cfg = replace(self.cfg, session_local_alert_senders={"chat": ["peer"]})
         with self.store.db:

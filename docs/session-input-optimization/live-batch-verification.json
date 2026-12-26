@@ -1,0 +1,40 @@
+{
+  "observed_at": "2026-12-24T21:18:10.156517+08:00",
+  "timezone": "Asia/Shanghai",
+  "database_access": "SQLite read-only URI with query_only and snapshot transaction",
+  "origin": "existing live websocket records, no injected events",
+  "chat": "Chat A",
+  "interval_seconds": 600,
+  "first_batch": {
+    "queue_accepted_at": "2026-12-24T19:43:17.598411+08:00",
+    "message_count": 1
+  },
+  "next_deadline": "2026-12-24T19:53:17.598411+08:00",
+  "later_arrivals": [
+    {
+      "message_created_at": "2026-12-24T19:43:46.452000+08:00",
+      "inbox_accepted_at": "2026-12-24T19:43:46.760573+08:00"
+    },
+    {
+      "message_created_at": "2026-12-24T19:47:35.367000+08:00",
+      "inbox_accepted_at": "2026-12-24T19:47:35.675143+08:00"
+    }
+  ],
+  "second_batch": {
+    "created_at": "2026-12-24T19:53:23.464204+08:00",
+    "queue_accepted_at": "2026-12-24T19:53:24.649033+08:00",
+    "message_count": 2
+  },
+  "queue_interval_seconds": 607.050622,
+  "checks": {
+    "distinct_source_ids": true,
+    "source_ids_match_inbox": true,
+    "all_later_arrivals_within_window": true,
+    "second_batch_created_after_deadline": true,
+    "second_queue_after_deadline": true,
+    "first_batch_completed_before_second_created": true,
+    "later_arrival_did_not_reset_deadline": true
+  },
+  "passed": true,
+  "privacy": "No message bodies, names, source IDs, conversation IDs, event IDs or batch IDs exported"
+}

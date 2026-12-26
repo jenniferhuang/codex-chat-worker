@@ -1,5 +1,11 @@
 # Bridge contracts and service protocols
 
+The optional `session.reader_command` is an absolute operator-owned command prefix.
+It replaces the runtime/configuration prefix in queue notices and returned local
+acknowledgement argv. The worker appends an inbox subcommand and a locally
+generated reference. The target thread stays in the queue's separate `--thread`
+argument. The default preserves the full runtime/configuration prefix.
+
 ## Normalized boundary
 
 Transport and provider objects stop at the adapter. The configured provider and tenant alias scope every stored message. The adapter's normalized message has this shape; all identifiers and content below are synthetic. Creation time uses UTC Unix seconds.
@@ -123,6 +129,13 @@ Membership is claimed under `BEGIN IMMEDIATE` and remains immutable, bounded by
 overlap for its conversation. Later arrivals and overflow remain pending.
 `session-status` includes `batch_states`, `delivery_interval_seconds`, and
 `batch_messages`.
+
+`session-status.provider_events` contains cumulative counts for `normalized`,
+`ignored_non_added`, `ignored_service`, and `rejected` notifications, plus the
+last observation timestamp. The most recent rejected or non-added shape includes
+fixed field names and type labels. Rejections include an allowlisted validation
+reason. Raw provider values and identifiers are excluded from these diagnostics.
+Edit and deletion events are excluded before validating new-post required fields.
 
 | Field | Ready batch read contract |
 | --- | --- |

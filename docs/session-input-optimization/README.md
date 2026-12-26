@@ -1,5 +1,10 @@
 # Existing-session input optimization evidence
 
+The December 26, 2026 [compact-reader follow-up](compact-reader-report.md)
+records a further notice reduction, provider-event handling repair, checkout
+tests, and existing live 10-minute batching evidence. Earlier deployment
+accounts below remain historical records.
+
 ## Delivery status
 
 Implementation commit `ae41bc4fdb2b880216e52f3e1cc8602a91a4398a` is integrated

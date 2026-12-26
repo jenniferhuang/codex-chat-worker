@@ -47,6 +47,44 @@ chat-worker --config /private/operator/session.toml session-context EVENT_ID
 `session-doctor` checks local credential availability, queue flags, and the optional
 WebSocket dependency. It does not authenticate online or create a database.
 
+### Stable local reader
+
+An optional operator-owned launcher hides the versioned Python and private
+configuration paths from the visible queue notice. The destination thread is
+already passed separately to the queue. The notice keeps a batch ID for exact
+deduplication and retrieval. No source text is added to the notice.
+
+Install the reader from the intended release with the existing private profile.
+The following paths and identifier are synthetic examples.
+
+```sh
+python3 tools/install_session_reader.py \
+  --python /private/example/releases/RELEASE/venv/bin/python \
+  --config /private/example/config/session.toml \
+  --output /private/example/bin/chat-inbox
+```
+
+Configure its absolute command in the existing private profile.
+
+```toml
+[session]
+reader_command = ["/private/example/bin/chat-inbox"]
+```
+
+The launcher uses isolated Python, binds the exact profile, and accepts only
+the four local inbox read/ack commands with a hexadecimal reference. It cannot
+invoke dispatch, receiver startup, or approval commands. Its file mode is 0700.
+Installation is atomic and refuses existing destinations unless explicitly
+replaced. Back up and reinstall it when activating a new runtime. Keep the old
+runtime available for older notices already queued before an upgrade.
+
+The receiver and returned local acknowledgement use this configured command.
+With no override, the versioned runtime command remains available. The doctor
+checks that a configured reader is executable. It does not prove that a custom
+launcher binds the intended profile, so verify the installed launcher during
+deployment. The queue trigger remains visible, and the user does not need to
+execute it manually.
+
 ## Callback direction and storage
 
 ```mermaid
@@ -107,6 +145,15 @@ messages, edits, system events, posts without a person identity, historical post
 before activation, and duplicates do not create drafts. A newly selected
 conversation starts at its scope activation
 time. A user sending their own test message must have another person reply.
+
+Sparse edit and deletion notifications are excluded before validation of fields
+required by newly added posts. Malformed added posts are still rejected. The
+receiver continues with the next notification and retains bounded diagnostics in
+the account-bound database. `session-status` exposes `provider_events` with fixed
+outcome counts, observation times, field types, and allowlisted validation codes.
+It stores no diagnostic message content, names, source identifiers, or arbitrary
+exception text. A local inbox callback failure propagates to reconnect handling
+under its own error code. Historical diagnostics persist across restarts.
 
 The receiver confirms its subscription, sends heartbeats, reconnects with jitter,
 renews its socket, and uses bounded REST pages to recover gaps. Each conversation

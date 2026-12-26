@@ -82,6 +82,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--wall-clock", action="store_true")
+    parser.add_argument("--all-tests", action="store_true", help="Run every archived test module against the installed wheel")
     args = parser.parse_args()
     package = Path(codex_chat_worker.__file__).resolve().parent
     assert package.is_relative_to(Path(sys.prefix).resolve()), "requires installed package"
@@ -95,17 +96,22 @@ def main():
     # The test helper normally inserts checkout source into sys.path. Bypass it
     # so these existing tests exercise only the installed wheel.
     sys.modules["support"] = ModuleType("support")
-    test_path = Path(__file__).resolve().parents[1] / "tests/test_session_batches.py"
-    spec = importlib.util.spec_from_file_location("installed_batch_tests", test_path)
-    tests = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(tests)
+    test_root = Path(__file__).resolve().parents[1] / "tests"
+    paths = sorted(test_root.glob("test_*.py")) if args.all_tests else [test_root / "test_session_batches.py"]
+    suite = unittest.TestSuite()
+    for test_path in paths:
+        spec = importlib.util.spec_from_file_location("installed_" + test_path.stem, test_path)
+        tests = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = tests
+        spec.loader.exec_module(tests)
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(tests))
     log = io.StringIO()
     with patch.object(socket, "socket", side_effect=AssertionError("network forbidden")):
-        result = unittest.TextTestRunner(stream=log, verbosity=2).run(
-            unittest.defaultTestLoader.loadTestsFromModule(tests))
+        result = unittest.TextTestRunner(stream=log, verbosity=2).run(suite)
+        assert Path(codex_chat_worker.__file__).resolve().parent == package
         report = dict(runtime=Path(sys.prefix).parent.name, source_digest=manifest["source_digest"],
                       installed_files_matched=verified, synthetic_data_only=True,
-                      network="blocked", tests_run=result.testsRun,
+                      network="blocked", test_modules=[path.stem for path in paths], tests_run=result.testsRun,
                       tests_passed=result.wasSuccessful(), test_output=log.getvalue())
         if result.wasSuccessful() and args.wall_clock:
             print("Installed tests passed. Starting real 600-second isolated timing check.", flush=True)
