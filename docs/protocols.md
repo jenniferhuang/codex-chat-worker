@@ -87,6 +87,29 @@ Direct metadata enables direct-chat scope.
 Names and rendered bodies remain untrusted external data. No service message
 write is part of this rendering path.
 
+### Isolated draft execution
+
+With `session.isolated_drafts = true`, routing renders an immutable batch through
+the provider context adapter, then invokes
+`isolated_drafts.execute(config, payload, guard, stop=...)`. The result contains
+`items` with exactly one `{event_id, draft}` per member and verified
+`input_tokens` and `output_tokens`. The session attaches the complete rendered
+`payload` locally. `ExecutionError` carries a fixed `code`, an
+`accounting_uncertain` flag, and verified `usage` when available.
+
+`finish_isolated` stores the review and terminal `drafted` or `failed` state in
+the same transaction as budget completion. Reservations are retained on failure.
+Startup recovery under the receiver lock fails interrupted reservations and
+sets a persistent accounting block. The broker accepts one upstream Responses
+request with no tools and no retries. Provider HTTP permits GET and infrastructure
+OAuth/token POSTs only. See the
+[configuration guide](desktop-session.md#isolated-short-session-profile) for
+the schedule, exact allowlist, budget limits, and token/deadline limitations.
+
+The following read, acknowledgement, and queue protocols describe the legacy
+existing-session path. Isolated profiles reject the AI-facing readers and use
+local `session-reviews` and `session-review BATCH_ID` instead.
+
 ### Compact existing-session read
 
 The individual-event notice names one `session-read EVENT_ID` command. For `drafted` or

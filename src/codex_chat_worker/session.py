@@ -17,9 +17,11 @@ import time
 from .hooks import deliver_hooks
 from .session_alerts import local_alert
 from .session_batches import SessionBatches
+from .session_budget import reviews, totals
 from .models import WorkerError, canonical
 from .provider_http import ProviderHTTPError
 from .security import minimal_environment, process_lock
+from .work_window import is_open, require_open
 
 
 SCHEMA = """
@@ -38,6 +40,13 @@ CREATE TABLE IF NOT EXISTS session_recovery (
 
 
 def check_queue(config):
+    if config.session_isolated_drafts:
+        try:
+            import websocket
+        except ImportError:
+            raise WorkerError("install_session_dependency_extra") from None
+        return {"executor": "isolated", "websocket_dependency": "present",
+                "reply_policy": "draft_only", "live_authentication": "not_checked"}
     if config.session_reader_command:
         reader = Path(config.session_reader_command[0])
         if not reader.is_file() or not os.access(reader, os.X_OK):
@@ -174,6 +183,8 @@ class SessionInbox:
         self.store.set_meta("session." + key, canonical(value))
 
     def accept(self, post, transport="websocket"):
+        if not is_open(self.cfg, self.clock()):
+            return False
         cid = post["conversation_id"]
         if (not post.get("added", True) or post["sender_id"] == self.cfg.own_user_id
                 or post["created_at"] <= self.get("activated_at")):
@@ -227,7 +238,10 @@ class SessionInbox:
             "SELECT a.* FROM session_alerts a JOIN session_inbox i ON i.id=a.event_id ORDER BY i.rowid DESC LIMIT ?",
             (limit,))]
 
-    def route_one(self, run=subprocess.run):
+    def route_one(self, run=subprocess.run, *, adapter=None, stop=lambda: False):
+        if (stop() or not is_open(self.cfg, self.clock())
+                or self.cfg.session_isolated_drafts and adapter is None):
+            return False
         # Classification remains available even when a chat has an active draft.
         scopes = tuple(self.cfg.session_local_alert_senders)
         for row in self.db.execute(
@@ -250,6 +264,26 @@ class SessionInbox:
         batch = self.batches.claim()
         if batch is None:
             return False
+        if self.cfg.session_isolated_drafts:
+            result, error, uncertain, executing = None, "", False, False
+            try:
+                from . import isolated_drafts
+                payload = batch_payload(adapter, self.batches.events(batch["id"]))
+                result = {"payload": payload}
+                require_open(self.cfg, self.clock())
+                if stop():
+                    raise WorkerError("isolated_execution_stopped")
+                executing = True
+                result = {**isolated_drafts.execute(self.cfg, payload, self.guard, stop=stop), "payload": payload}
+            except WorkerError as failure:
+                error = self.guard.redact(getattr(failure, "code", str(failure)))
+                uncertain = getattr(failure, "accounting_uncertain", executing)
+                usage = getattr(failure, "usage", {})
+                if usage:
+                    result = {**usage, **(result or {})}
+            except Exception:
+                error, uncertain = "isolated_execution_failed", executing
+            return self.batches.finish_isolated(batch["id"], result, error=error, uncertain=uncertain)
         env = minimal_environment(codex=True)
         if self.cfg.session_queue_home is not None:
             env["CODEX_HOME"] = str(self.cfg.session_queue_home)
@@ -271,6 +305,8 @@ class SessionInbox:
         return True
 
     def schedule(self, cid, since, reset=False):
+        if not is_open(self.cfg, self.clock()):
+            return False
         old = self.db.execute("SELECT * FROM session_recovery WHERE conversation=?", (cid,)).fetchone()
         with self.db:
             if old:
@@ -282,6 +318,8 @@ class SessionInbox:
                                 (cid, since, self.clock()))
 
     def begin_recovery(self):
+        if not is_open(self.cfg, self.clock()):
+            return False
         since = max(self.get("activated_at"), self.get("last_connected_at", self.get("activated_at")) - 120)
         for cid in self.cfg.conversation_ids:
             self.schedule(cid, since, reset=True)
@@ -294,13 +332,18 @@ class SessionInbox:
                                        "failures": old.get("failures", 0), "next_retry": old.get("next_retry", 0)})
 
     def recover_one(self, adapter, discover=False):
+        if not is_open(self.cfg, self.clock()):
+            return False
         discovery = self.get("discovery", {})
         if discover and self.cfg.session_direct_mentions and discovery.get("next_retry", 0) <= self.clock():
             if not discovery or discovery.get("complete"):
                 since = max(self.get("activated_at"), discovery.get("until", self.get("activated_at")) - 120)
                 discovery = {"since": since, "until": self.clock(), "token": "", "complete": False, "pages": 0}
             try:
+                require_open(self.cfg, self.clock())
                 records, token = adapter.conversations_page(discovery["token"])
+                if not is_open(self.cfg, self.clock()):
+                    return False
                 for chat in records:
                     try:
                         changed, cid = timestamp(chat["updated_at"]), str(chat["conversation_id"])
@@ -310,9 +353,13 @@ class SessionInbox:
                         continue
                     if changed >= discovery["since"]:
                         self.schedule(cid, discovery["since"])
+                if not is_open(self.cfg, self.clock()):
+                    return False
                 if token and token == discovery["token"]:
                     raise WorkerError("provider_discovery_pagination_stalled")
             except WorkerError as error:
+                if str(error) == "outside_work_hours":
+                    return False
                 failures = discovery.get("failures", 0) + 1
                 retry = self.clock() + min(3600, 300 * 2 ** min(failures - 1, 4))
                 if isinstance(error, ProviderHTTPError) and error.status == 429 and error.retry_at:
@@ -342,15 +389,22 @@ class SessionInbox:
             self.db.execute("UPDATE session_recovery SET last_attempt=? WHERE conversation=?",
                             (self.clock(), row["conversation"]))
         try:
+            require_open(self.cfg, self.clock())
             records, token = adapter.posts_page(row["conversation"], row["token"], 100)
+            if not is_open(self.cfg, self.clock()):
+                return False
             posts = [adapter.normalize(p, row["conversation"]) for p in records]
             posts = [p for p in posts if p is not None]
             for post in sorted(posts, key=lambda p: (p["created_at"], p["message_id"])):
                 self.accept(post, "recovery_poll")
+            if not is_open(self.cfg, self.clock()):
+                return False
             if token and token == row["token"]:
                 raise WorkerError("provider_recovery_pagination_stalled")
             complete = not token or bool(posts and min(p["created_at"] for p in posts) <= row["since"])
         except WorkerError as error:
+            if str(error) == "outside_work_hours":
+                return False
             delay = min(3600, 60 * 2 ** min(row["failures"], 6))
             if str(error) == "provider_http_403":
                 delay = (min(3600, 300 * 2 ** min(row["failures"], 4))
@@ -375,6 +429,16 @@ class SessionInbox:
 
     def status(self):
         return {"thread_id": self.cfg.session_thread_id, "reply_policy": "draft_only",
+                "isolated_drafts": self.cfg.session_isolated_drafts,
+                "schedule": {"enabled": self.cfg.session_work_hours_only,
+                             "timezone": "Asia/Shanghai", "weekdays": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+                             "start": "09:00", "end": "17:00", "open": is_open(self.cfg, self.clock())},
+                "budget": {**totals(self.db, self.clock()),
+                           "requests_per_day": self.cfg.session_requests_per_day,
+                           "requests_per_hour": self.cfg.session_requests_per_hour,
+                           "tokens_per_day": self.cfg.session_tokens_per_day},
+                "session_budget_blocked": self.store.meta("session_budget_blocked", ""),
+                "reviews": reviews(self.db),
                 "selected_conversations": len(self.cfg.conversation_ids), "direct_mentions": self.cfg.session_direct_mentions,
                 "connection": self.get("connection", "not_started"), "last_connected_at": self.get("last_connected_at"),
                 "last_error": self.get("last_error"), "last_recovery_error": self.get("last_recovery_error"),
@@ -436,11 +500,14 @@ class SessionInbox:
 
 
 def run_session(inbox, adapter):
-    stopping = False
+    stopping = connected = False
 
     def stop(signum, frame):
         nonlocal stopping
         stopping = True
+
+    def should_stop():
+        return stopping or not is_open(inbox.cfg, inbox.clock())
 
     def update(**values):
         with inbox.db:
@@ -451,14 +518,19 @@ def run_session(inbox, adapter):
 
     def maintenance():
         nonlocal next_route, next_rest, next_discovery
+        if should_stop() or inbox.cfg.session_isolated_drafts and not connected:
+            return
         now = time.monotonic()
         if now >= next_route:
-            inbox.route_one()
+            inbox.route_one(adapter=adapter, stop=should_stop)
             next_route = time.monotonic() + 5
-            try:
-                deliver_hooks(inbox.cfg, inbox.store)
-            except WorkerError:
-                update(last_hook_error="hook_execution_failed")
+            if not inbox.cfg.session_isolated_drafts and not should_stop():
+                try:
+                    deliver_hooks(inbox.cfg, inbox.store)
+                except WorkerError:
+                    update(last_hook_error="hook_execution_failed")
+        if should_stop():
+            return
         if now >= next_rest:
             try:
                 discovery = now >= next_discovery
@@ -473,25 +545,41 @@ def run_session(inbox, adapter):
                 next_rest = time.monotonic() + wait
 
     def confirmed():
+        nonlocal connected
+        if should_stop():
+            return
+        connected = True
         inbox.begin_recovery()
         update(connection="subscribed", last_error=None)
         print(canonical({"status": "subscribed", "selected_conversations": len(inbox.cfg.conversation_ids),
                          "direct_mentions": inbox.cfg.session_direct_mentions, "reply_policy": "draft_only"}), flush=True)
 
     def heartbeat(error=None):
-        update(last_connected_at=time.time(), **({"last_error": error} if error else {}))
+        if not should_stop():
+            update(last_connected_at=inbox.clock(), **({"last_error": error} if error else {}))
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     delay = 5
     with process_lock(inbox.cfg.state_dir):
         try:
+            inbox.batches.recover_interrupted()
             while not stopping:
+                if not is_open(inbox.cfg, inbox.clock()):
+                    if inbox.get("connection") != "outside_work_hours":
+                        update(connection="outside_work_hours", last_error=None)
+                    time.sleep(1)
+                    continue
                 try:
+                    connected = False
+                    # Identity authentication registers credentials only after
+                    # the schedule permits a provider connection.
                     if adapter.identity() != inbox.cfg.own_user_id:
                         raise WorkerError("provider_identity_mismatch")
+                    if should_stop():
+                        continue
                     update(connection="connecting")
-                    adapter.stream(inbox.accept, confirmed, heartbeat, maintenance, lambda: stopping)
+                    adapter.stream(inbox.accept, confirmed, heartbeat, maintenance, should_stop)
                     delay = 5
                 except Exception as error:
                     safe = str(error) if isinstance(error, WorkerError) else "provider_stream_or_local_error"
@@ -499,11 +587,16 @@ def run_session(inbox, adapter):
                     print(canonical({"status": "reconnecting", "error": safe}), file=sys.stderr, flush=True)
                     if safe in {"provider_http_401", "provider_http_403", "provider_http_429", "provider_identity_mismatch"}:
                         delay = max(delay, 120)
+                finally:
+                    connected = False
+                if should_stop():
+                    continue
                 until = time.monotonic() + delay + random.random() * 3
-                while not stopping and time.monotonic() < until:
-                    # Offline routing works without making unverified provider reads.
-                    if time.monotonic() >= next_route:
-                        inbox.route_one()
+                while not should_stop() and time.monotonic() < until:
+                    # Legacy notices can queue offline. Isolated execution
+                    # requires a connected adapter with a verified identity.
+                    if not inbox.cfg.session_isolated_drafts and time.monotonic() >= next_route:
+                        inbox.route_one(stop=should_stop)
                         next_route = time.monotonic() + 5
                     time.sleep(1)
                 delay = min(300, delay * 2)

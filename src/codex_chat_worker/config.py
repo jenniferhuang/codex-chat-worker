@@ -55,6 +55,16 @@ class Config:
     session_person_names: dict[str, str] = field(default_factory=dict)
     session_conversation_names: dict[str, str] = field(default_factory=dict)
     session_local_alert_senders: dict[str, list[str]] = field(default_factory=dict)
+    session_isolated_drafts: bool = False
+    session_work_hours_only: bool = False
+    session_requests_per_day: int = 20
+    session_requests_per_hour: int = 4
+    session_tokens_per_day: int = 100000
+    session_input_tokens: int = 4096
+    session_output_tokens: int = 768
+    session_model: str = "ringapi/gpt-6.1-sol"
+    session_model_base_url: str = "https://ringapi.int.rclabenv.com/v1"
+    session_model_key_file: Path | None = None
 
     def validate(self):
         if self.provider != "ringcentral" or self.mode not in {"draft", "manual", "auto"}:
@@ -101,6 +111,31 @@ class Config:
             raise WorkerError("invalid_hook_command")
         if not isinstance(self.session_thread_id, str):
             raise WorkerError("invalid_session_thread")
+        if any(type(v) is not bool for v in (self.session_isolated_drafts, self.session_work_hours_only)):
+            raise WorkerError("invalid_session_limits")
+        for key, low, high in (("session_requests_per_day", 1, 20), ("session_requests_per_hour", 1, 4),
+                               ("session_tokens_per_day", 1, 100000), ("session_input_tokens", 1024, 4096),
+                               ("session_output_tokens", 128, 768)):
+            if type(getattr(self, key)) is not int or not low <= getattr(self, key) <= high:
+                raise WorkerError("invalid_session_limits")
+        if self.session_isolated_drafts:
+            if (not self.session_thread_id or self.mode != "draft" or self.delivery_enabled
+                    or not self.session_work_hours_only
+                    or any(type(getattr(self, key)) is not int or not low <= getattr(self, key) <= high
+                           for key, low, high in (("agent_timeout", 1, 25),
+                                                  ("session_delivery_interval_seconds", 600, 86400),
+                                                  ("context_chars", 1000, 6000),
+                                                  ("session_batch_messages", 1, 2),
+                                                  ("session_context_max_pages", 1, 1),
+                                                  ("session_context_messages", 1, 4),
+                                                  ("session_context_older_messages", 1, 2)))
+                    or self.session_display_timezone != "Asia/Shanghai" or self.hook_command):
+                raise WorkerError("isolated_drafts_require_bounded_draft_profile")
+            if (self.session_model_base_url != "https://ringapi.int.rclabenv.com/v1"
+                    or self.session_model != "ringapi/gpt-6.1-sol"
+                    or not isinstance(self.session_model_key_file, Path)
+                    or not self.session_model_key_file.is_absolute()):
+                raise WorkerError("invalid_isolated_model_configuration")
         if self.session_thread_id:
             if not re.fullmatch(
                     r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", self.session_thread_id):
@@ -163,7 +198,9 @@ def load_config(path):
                 "thread_id", "queue_executable", "queue_home", "workdir", "reader_command", "direct_mentions",
                 "delivery_interval_seconds", "batch_messages",
                 "context_messages", "context_older_messages", "context_max_pages",
-                "display_timezone", "person_names", "conversation_names", "local_alert_senders")},
+                "display_timezone", "person_names", "conversation_names", "local_alert_senders",
+                "isolated_drafts", "work_hours_only", "requests_per_day", "requests_per_hour",
+                "tokens_per_day", "input_tokens", "output_tokens", "model", "model_base_url", "model_key_file")},
         }
         # Accept older private profiles while switching their default to four
         # individual messages. A round count cannot be converted to a post count.
@@ -194,7 +231,7 @@ def load_config(path):
             if not source.is_absolute():
                 source = Path(path).expanduser().resolve().parent / source
             values["credentials_file"] = source
-        for key in ("session_queue_home", "session_workdir"):
+        for key in ("session_queue_home", "session_workdir", "session_model_key_file"):
             if key in values:
                 location = Path(values[key]).expanduser()
                 if not location.is_absolute():

@@ -1,7 +1,8 @@
-# Drafts in an existing local Codex session
+# Draft-only session receiver
 
-The optional session receiver delivers selected chat messages to an existing local
-Codex thread. The receiver, private inbox, and queue router belong to this project.
+The optional session receiver supports isolated short-session drafting and
+delivery to an existing local Codex thread. The receiver, private inbox, and
+routing belong to this project.
 RingCentral is the implemented communication adapter. Other providers need their
 own event normalization, replay, and context adapter.
 
@@ -11,7 +12,135 @@ and local acknowledgement are shared worker code. Each additional communication
 service needs its own authentication, event, history, and link adapter plus CLI
 configuration wiring. No adapters for other services are implemented yet.
 
-## Install and configure
+## Isolated short-session profile
+
+Version 0.1.3 adds `session.isolated_drafts = true`. Each immutable batch gets
+one ephemeral Codex execution through a loopback broker that permits one upstream
+Responses request. It does not queue a notice or resume the configured desktop
+thread. The thread UUID remains required for the local inbox binding.
+
+Install the session extra and copy the
+[synthetic session example](../examples/ringcentral/session.example.toml) to a
+private location. Replace the corresponding settings with the following values,
+merging them into the existing TOML sections. Keep the account, conversation,
+credential references, and state directory private.
+
+```toml
+[worker]
+delivery_enabled = false
+context_chars = 6000
+
+[approval]
+mode = "draft"
+
+[agent]
+executable = "codex" # Prefer an absolute path to the reviewed compatible CLI.
+timeout_seconds = 25
+
+[session]
+isolated_drafts = true
+work_hours_only = true
+display_timezone = "Asia/Shanghai"
+delivery_interval_seconds = 600
+batch_messages = 2
+context_messages = 4
+context_older_messages = 2
+context_max_pages = 1
+requests_per_day = 20
+requests_per_hour = 4
+tokens_per_day = 100000
+input_tokens = 4096
+output_tokens = 768
+model_key_file = "/private/example/model-credential"
+```
+
+The model key file contains only the private gateway credential and is read by
+the worker when execution is allowed. The profile pins the model and gateway
+defined by the implementation. The child receives a short-lived loopback broker
+credential, a fresh temporary home, and a read-only ephemeral workspace. User
+configuration, memories, web search, and subagents are disabled. Hooks are
+disallowed. A compatible Codex build is required. The isolated `session-doctor`
+checks the optional WebSocket dependency and in-hours provider credential
+availability, without executing a model request or proving gateway compatibility.
+
+| Boundary | Isolated profile behavior |
+| --- | --- |
+| Schedule | Monday–Friday, 09:00 inclusive to 17:00 exclusive, Asia/Shanghai |
+| Requests | At most 20 reservations per local day and 4 per rolling hour |
+| Daily budget | At most 100000 reserved input-plus-output tokens |
+| Per request | 4096 input budget and 768 maximum output tokens, low reasoning effort |
+| Batch and cooldown | At most 2 events, at least 600 seconds per conversation after success or failure |
+| Context | At most 4 same-day or 2 older/mixed-date messages, 1 history page, 6000 characters |
+| Execution | Configured deadline up to 25 seconds, one upstream model attempt, no automatic model retries |
+
+Limits can be tightened within configuration validation. A claim reserves the
+full input-plus-output budget before context retrieval or execution. At the
+shown limits this is 4864 tokens per batch. Failed and unused reservations
+remain charged to the local budget for that day. Verified actual usage is
+recorded separately. These local counters cover one state directory and do not
+coordinate other gateway clients or profiles.
+
+Only redacted plain-text fields needed for drafting enter the upstream request,
+including selected message text and a shortened context extract. The broker
+truncates these fields to fit a conservative UTF-8 byte budget with a protocol
+reserve, sets `tools = []`, disables storage in the request, and validates the
+returned event IDs and draft-only JSON. Provider credentials, local reader
+commands, and the complete review payload are excluded. The complete rendered
+source and selected context remain in the private local review record, without
+requiring the model to reproduce them. Here, complete context means the bounded
+context fetched by the backend, subject to paging, character, and access limits.
+
+There is no exact upstream tokenizer or guaranteed upstream input-token ceiling.
+The 4096 setting bounds the local serialization conservatively and checks
+reported usage after completion. Provider tokenization and hidden protocol
+overhead can differ. An over-budget or unverifiable usage result fails the batch
+and sets the accounting latch. The output cap is sent to the gateway and checked
+against reported usage.
+
+The receiver idles before reading provider credentials outside the work window.
+Credential loading, authentication, HTTP, socket setup, subscription, and ping
+boundaries enforce the schedule with timeout margins. Streaming and reconnects
+stop at cutoff. Isolated execution requires a confirmed live subscription.
+Provider HTTP allows GET and only the infrastructure POSTs
+`/restapi/oauth/token` and `/restapi/oauth/wstoken`. The receive-only WebSocket
+subscription is permitted. Communication mutations are denied.
+
+Execution claims require 60 seconds remaining before cutoff. The broker
+independently requires 30 seconds remaining before its upstream request. The local
+process deadline and transport timeouts cannot retract an accepted request,
+guarantee a remote stop time, or prevent billing after cancellation. An in-flight
+request can outlive local execution. Its unknown outcome is held for audit.
+
+Use the local review commands without provider or model calls.
+
+```sh
+chat-worker --config /private/operator/session.toml session-status
+chat-worker --config /private/operator/session.toml session-reviews
+chat-worker --config /private/operator/session.toml session-review BATCH_ID
+```
+
+`session-status` includes the schedule, reserved and verified usage, recent
+reviews, and `session_budget_blocked`. `session-review` returns the saved review
+data, draft items, verified usage where available, and error status. Terminal
+execution states are `drafted` and `failed`. No isolated batch is replayed
+automatically. Missing usage, an uncertain upstream outcome, or interrupted
+execution leaves a persistent latch across days and restarts. Clock rollback
+also blocks reservations. Stop the receiver and audit the local and gateway
+records before any operator-managed recovery. There is no automatic latch reset
+or CLI reset command.
+
+The isolated profile rejects `run`, `bootstrap`, `dispatch`, `redraft`,
+`session-read`, `session-context`, and `session-batch-read`. Queue acknowledgement
+and reconciliation commands below belong to the legacy existing-session path
+and do not authorize an isolated model retry. Local reviews contain private
+conversation data and require protected storage and operator-managed retention.
+
+## Legacy existing-session setup
+
+The remaining queue notices, AI readers, acknowledgements, and queue retry rules
+describe `session.isolated_drafts = false`, which remains the default. Shared
+receive and context behavior also applies to isolated mode within its stricter
+limits.
 
 Install the package with `python3 -m pip install '.[session]'`. Copy
 [the synthetic session example](../examples/ringcentral/session.example.toml)

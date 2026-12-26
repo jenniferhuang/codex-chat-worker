@@ -14,6 +14,7 @@ from .context import context_limit, render_context
 from .models import WorkerError
 from .provider_http import ProviderHTTPError
 from .ringcentral import provider_id
+from .work_window import is_open, require_open
 
 
 MENTION = re.compile(r"!\[:(Person|Team)\]\(([^)\r\n]*)\)", re.IGNORECASE)
@@ -496,6 +497,9 @@ class RingCentralSessionAdapter:
                 "pages": pages, "messages": messages}
 
     def stream(self, accept, confirmed, heartbeat, maintenance, stopped):
+        require_open(self.cfg, self.clock(), margin=15)
+        if stopped():
+            return
         try:
             import websocket
         except ImportError:
@@ -510,30 +514,38 @@ class RingCentralSessionAdapter:
         query = dict(parse_qsl(parts.query))
         query["access_token"] = secret
         uri = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
+        require_open(self.cfg, self.clock(), margin=15)
         ws = websocket.create_connection(uri, timeout=15)
         try:
+            ws.settimeout(5)
             request_id = str(uuid.uuid4())
+            require_open(self.cfg, self.clock(), margin=5)
             ws.send(json.dumps([{"type": "ClientRequest", "messageId": request_id, "method": "POST",
                                  "path": "/restapi/v1.0/subscription/"},
                                 {"eventFilters": ["/team-messaging/v1/posts"],
                                  "deliveryMode": {"transportType": "WebSocket"}}]))
-            ws.settimeout(5)
             started = last_received = last_ping = time.monotonic()
             subscribed = False
             while not stopped():
+                if not is_open(self.cfg, self.clock(), margin=5):
+                    return
                 now = time.monotonic()
                 if not subscribed and now - started > 30 or now - last_received > 90:
                     raise WorkerError("provider_websocket_heartbeat_timeout")
                 if now - started > 3000:
                     return
                 if now - last_ping >= 25:
+                    require_open(self.cfg, self.clock(), margin=5)
                     ws.ping()
                     last_ping = now
                 try:
+                    require_open(self.cfg, self.clock(), margin=5)
                     opcode, raw = ws.recv_data(control_frame=True)
                     last_received = time.monotonic()
                 except websocket.WebSocketTimeoutException:
                     opcode, raw = None, None
+                if stopped() or not is_open(self.cfg, self.clock()):
+                    return
                 if opcode == websocket.ABNF.OPCODE_CLOSE:
                     raise WorkerError("provider_websocket_closed")
                 if opcode in (websocket.ABNF.OPCODE_TEXT, websocket.ABNF.OPCODE_BINARY):
@@ -552,10 +564,16 @@ class RingCentralSessionAdapter:
                         subscribed = True
                     if subscribed:
                         for item in frame if isinstance(frame, list) else [frame]:
+                            if stopped() or not is_open(self.cfg, self.clock()):
+                                return
                             if isinstance(item, dict) and isinstance(item.get("body"), dict):
                                 self._receive_post(item["body"], accept, heartbeat)
                 if subscribed:
+                    if stopped() or not is_open(self.cfg, self.clock()):
+                        return
                     heartbeat()
+                if stopped() or not is_open(self.cfg, self.clock()):
+                    return
                 maintenance()
         finally:
             ws.close()

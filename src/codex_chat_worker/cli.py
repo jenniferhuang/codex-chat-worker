@@ -18,6 +18,7 @@ from .ringcentral import RingCentralAdapter, provider_id
 from .security import SecretGuard, process_lock
 from .store import Store
 from .worker import Worker
+from .work_window import is_open
 
 
 def parser():
@@ -26,10 +27,10 @@ def parser():
     commands = result.add_subparsers(dest="command", required=True)
     for name in ("demo", "doctor", "agent-info", "bootstrap", "drafts", "dispatch", "watches"):
         commands.add_parser(name)
-    for name in ("session-run", "session-status", "session-inbox", "session-doctor"):
+    for name in ("session-run", "session-status", "session-inbox", "session-doctor", "session-reviews"):
         commands.add_parser(name)
     for name in ("session-show", "session-context", "session-read", "session-ack",
-                 "session-batch-read", "session-batch-ack"):
+                 "session-batch-read", "session-batch-ack", "session-review"):
         command = commands.add_parser(name)
         command.add_argument("id")
     alerts = commands.add_parser("session-alerts")
@@ -99,24 +100,35 @@ def main(argv=None):
     store = None
     try:
         cfg = load_config(args.config)
+        if cfg.session_isolated_drafts and args.command in {
+                "run", "bootstrap", "dispatch", "redraft", "session-read", "session-context", "session-batch-read"}:
+            raise WorkerError("isolated_drafts_require_session_executor")
         agent = CodexAgent(cfg.codex_executable, cfg.agent_timeout, cfg.codex_expected_version)
         if args.command == "agent-info":
             display(agent.check())
             return 0
-        guard = SecretGuard(os.environ.get(name, "") for name in (cfg.client_id_env, cfg.client_secret_env, cfg.jwt_env))
+        # Scheduled sessions register secrets inside the guarded provider
+        # credential loader when a connection is allowed.
+        guard = SecretGuard(() if cfg.session_work_hours_only else
+                            (os.environ.get(name, "") for name in (cfg.client_id_env, cfg.client_secret_env, cfg.jwt_env)))
         chat = RingCentralAdapter(cfg, guard)
         # Register file-backed secret values before any local review/output check.
         credentials = (chat.check_environment() if cfg.credentials_file is not None
-                       and not args.command.startswith("session-") else None)
-        if args.command.startswith("session-"):
+                       and not args.command.startswith("session-") and is_open(cfg, margin=30) else None)
+        if args.command.startswith("session-") or cfg.session_isolated_drafts and args.command == "doctor":
             from .ringcentral_session import RingCentralSessionAdapter
             from .session import SessionInbox, batch_payload, check_queue, draft_payload, local_instructions, run_session
+            from .session_budget import reviews
             if not cfg.session_thread_id:
                 raise WorkerError("session_requires_draft_only")
-            if args.command in {"session-run", "session-doctor"}:
-                chat.check_environment()
+            if args.command in {"session-run", "session-doctor", "doctor"}:
                 report = check_queue(cfg)
-                if args.command == "session-doctor":
+                if args.command in {"session-doctor", "doctor"}:
+                    if is_open(cfg, margin=30):
+                        chat.check_environment()
+                        report["credentials"] = "present"
+                    else:
+                        report["credentials"] = "deferred_outside_work_hours"
                     display(report)
                     return 0
             binding = {"provider": cfg.provider, "server": cfg.server, "tenant": cfg.tenant, "own_user_id": cfg.own_user_id}
@@ -185,6 +197,10 @@ def main(argv=None):
                     "WHERE status NOT IN ('drafted','summarized') ORDER BY rowid")])
             elif args.command == "session-alerts":
                 display(inbox.alerts(args.limit))
+            elif args.command == "session-reviews":
+                display(reviews(store.db))
+            elif args.command == "session-review":
+                display(reviews(store.db, args.id))
             return 0
         if args.command == "doctor":
             credentials = credentials or chat.check_environment()
