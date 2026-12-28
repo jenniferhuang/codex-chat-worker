@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from dataclasses import replace
+from datetime import datetime
 import importlib.util
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import support  # noqa: F401
 from codex_chat_worker.config import Config
@@ -30,12 +32,15 @@ class SupervisedSessionTests(unittest.TestCase):
         self.output = self.root / "panel" / "reviews.md"
         self.cfg = replace(Config(), session_requests_per_hour=0,
                            session_display_timezone="Asia/Shanghai")
+        self.now = datetime(2026, 12, 28, 16, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp()
         with closing(sqlite3.connect(self.database)) as db, db:
             db.executescript(SCHEMA)
             db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("INSERT INTO meta VALUES (?,?)", ("session.connection", json.dumps("subscribed")))
-            db.execute("CREATE TABLE session_inbox (id TEXT PRIMARY KEY, status TEXT NOT NULL)")
-            db.executemany("INSERT INTO session_inbox VALUES (?,?)",
+            db.execute("CREATE TABLE session_inbox (id TEXT PRIMARY KEY, status TEXT NOT NULL, "
+                       "conversation TEXT NOT NULL DEFAULT '123', source_id TEXT NOT NULL DEFAULT 'message', "
+                       "source TEXT NOT NULL DEFAULT '{}')")
+            db.executemany("INSERT INTO session_inbox(id,status) VALUES (?,?)",
                            [("one", "pending"), ("two", "pending"), ("three", "drafted")])
 
     def test_policy_uses_configured_hourly_daily_token_and_cooldown_limits(self):
@@ -76,10 +81,77 @@ class SupervisedSessionTests(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO meta VALUES ('session_budget_blocked','accounting_uncertain')")
         before = self.database.read_bytes()
-        rows, connection, latch, pending = presenter.snapshot(self.database)
+        rows, connection, latch, pending, monitoring = presenter.snapshot(self.database, self.now)
         self.assertEqual((rows, connection, latch, pending), ([], "subscribed", "accounting_uncertain", 2))
+        self.assertEqual(len(monitoring["receipts"]), 3)
         self.assertEqual(self.database.read_bytes(), before)
         self.assertIn("accounting\\_uncertain", presenter.render(rows, connection, latch, pending, self.cfg))
+
+    def monitor(self, **usage):
+        value = dict(now=self.now, usage=dict(requests_today=0, reserved_tokens_today=0,
+                     requests_last_hour=0, input_tokens_today=0, output_tokens_today=0),
+                     receipts=[], hourly_times=[])
+        value["usage"].update(usage)
+        return value
+
+    def test_daily_request_and_token_limits_explain_next_workday_without_latch(self):
+        cfg = replace(self.cfg, session_work_hours_only=True)
+        monitoring = self.monitor(requests_today=20, reserved_tokens_today=97280)
+        text = presenter.render([], "subscribed", "", 43, cfg, monitoring)
+        for expected in ("20 / 20", "97280 / 100000", "今日模型请求数已达上限",
+                         "今日剩余预留 token 不足一次请求", "2026/12/29 09:00:00",
+                         "新消息收录不消耗模型请求", "待处理消息 43 条"):
+            self.assertIn(expected, text)
+
+    def test_daily_budget_wait_skips_weekend_and_honors_unrestricted_schedule(self):
+        monitoring = self.monitor(requests_today=20)
+        monitoring["now"] = datetime(2027, 1, 1, 16, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp()
+        cfg = replace(self.cfg, session_work_hours_only=True)
+        self.assertIn("2027/01/04 09:00:00", presenter.budget_status(cfg, monitoring, ""))
+        self.assertIn("2027/01/02 00:00:00", presenter.budget_status(
+            replace(cfg, session_work_hours_only=False), monitoring, ""))
+
+    def test_hourly_wait_uses_correct_reservation_when_more_than_cap_exist(self):
+        cfg = replace(self.cfg, session_requests_per_hour=2, session_work_hours_only=True)
+        monitoring = self.monitor(requests_last_hour=3)
+        monitoring["hourly_times"] = [self.now - 60, self.now - 1800, self.now - 3500]
+        self.assertIn("2026/12/28 16:30:00", presenter.budget_status(cfg, monitoring, ""))
+        self.assertIn("需要人工核对", presenter.budget_status(cfg, monitoring, "accounting_uncertain"))
+        self.assertNotIn("预计", presenter.budget_status(cfg, monitoring, "accounting_uncertain"))
+
+    def test_unavailable_work_window_and_available_budget_have_distinct_messages(self):
+        cfg = replace(self.cfg, session_work_hours_only=True)
+        monitoring = self.monitor()
+        self.assertIn("模型预算可用", presenter.budget_status(cfg, monitoring, ""))
+        monitoring["now"] += 3600
+        self.assertIn("2026/12/29 09:00:00", presenter.budget_status(cfg, monitoring, ""))
+        self.assertIn("工作时间外", presenter.budget_status(cfg, monitoring, ""))
+
+    def test_recent_pending_receipts_use_cached_names_links_and_escaped_content(self):
+        source = dict(sender_id="456", created_at=self.now, text="![remote](https://example.invalid/x)")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE session_inbox SET source=? WHERE id='one'", (json.dumps(source),))
+            db.executemany("INSERT INTO meta VALUES (?,?)", [
+                ("session.name.Team.123", json.dumps(dict(name="Example Chat"))),
+                ("session.name.Person.456", json.dumps(dict(name="Example Sender")))])
+        before = self.database.read_bytes()
+        rows, connection, latch, pending, monitoring = presenter.snapshot(self.database, self.now)
+        text = presenter.render(rows, connection, latch, pending, self.cfg, monitoring)
+        for expected in ("## 最近收录消息", "[Example Chat](rcapp://l/messages/123)",
+                         "Example Sender", "本地状态为 pending", "2026/12/28 16:00:00",
+                         "event ID: one", "message ID: message", "不会自动追加后台消息"):
+            self.assertIn(expected, text)
+        self.assertNotIn("![remote]", text)
+        self.assertEqual(self.database.read_bytes(), before)
+
+    def test_receipt_limit_and_malformed_source_do_not_hide_other_messages(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany("INSERT INTO session_inbox(id,status) VALUES (?, 'pending')",
+                           [(str(i),) for i in range(30)])
+            db.execute("UPDATE session_inbox SET source='invalid' WHERE id='29'")
+        *_, monitoring = presenter.snapshot(self.database, self.now)
+        self.assertEqual(len(monitoring["receipts"]), 19)
+        self.assertEqual(monitoring["receipts"][0]["id"], "28")
 
     def test_export_is_private_atomic_and_unchanged_content_is_not_rewritten(self):
         self.assertTrue(presenter.export(self.database, self.output, self.cfg))

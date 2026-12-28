@@ -70,7 +70,10 @@ supports disabling its independent rolling-hour request cap with
 `session.requests_per_hour = 0`. Daily request and token budgets, work hours,
 and persisted per-conversation cooldowns continue to apply. Duplicate
 notifications leave cooldown deadlines unchanged and reception remains active
-within the work window while drafts wait. The profile
+within the work window while drafts wait. The local read-only presenter shows
+recent accepted messages independently of draft completion, daily budget
+usage, and the earliest eligible work time when capacity is exhausted. It
+does not resume a desktop conversation or consume model requests. The profile
 enforces weekday work hours, denies communication writes, and never resumes a
 desktop thread. Failed batches are terminal. Unknown accounting or interrupted
 execution persistently blocks new reservations. Its limits and in-flight request

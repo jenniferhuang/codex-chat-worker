@@ -103,9 +103,21 @@ Local deployments can run `tools/supervised_session.py --config <private-profile
 to start the isolated receiver and refresh an owner-only `reviews.md` panel in
 the configured state directory every five seconds. Its schedule and request,
 token, and cooldown text comes from the validated profile. The panel includes
-the pending message count and supports validated numeric `rcapp://l/messages/`
-chat links. The presenter only reads local state and writes the panel. It never
-queues desktop turns or contacts a communication service.
+the pending message count, daily reservations and verified usage, the latest
+connection check, and the newest 20 accepted messages even when no draft can
+run. Exhausted request or token capacity displays its reason and the earliest
+eligible work time. A persistent accounting block requires an operator audit
+and does not promise automatic resumption. Chat cooldowns and connectivity can
+delay execution beyond the displayed time.
+
+Receipt entries use locally cached names with configured chat-name fallbacks,
+visible ID fallbacks, and validated numeric `rcapp://l/messages/` chat links.
+They show original message timestamps, local processing states, and message
+and event IDs. Untrusted source text is escaped and limited to 12000 characters
+per entry. Receipt display consumes no model requests. The presenter only
+reads local state and writes the panel. It never queues desktop turns or
+contacts a communication service. Background messages are visible in this
+panel and are not appended automatically to the current Codex conversation.
 
 Only redacted plain-text fields needed for drafting enter the upstream request,
 including selected message text and a shortened context extract. The broker

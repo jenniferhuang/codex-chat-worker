@@ -401,6 +401,39 @@ class SessionIsolatedIntegrationTests(unittest.TestCase):
         self.assertEqual(self.inbox.status()["budget"]["requests_last_hour"], 6)
         self.assertEqual(self.inbox.status()["session_budget_blocked"], "")
 
+    def test_daily_budget_exhaustion_keeps_receiving_new_and_repeated_text_posts(self):
+        self.inbox.cfg = replace(self.cfg, session_requests_per_hour=0).validate()
+        with self.store.db:
+            self.store.db.executemany(
+                "INSERT INTO session_executions(batch_id,local_day,created_at,reserved_tokens,status) "
+                "VALUES (?, '2026-12-21', ?, 4864, 'drafted')",
+                [("prior-" + str(i), self.now - 100 + i) for i in range(20)])
+
+        def stream(accept, confirmed, heartbeat, maintenance, stopped):
+            confirmed()
+            for index in range(3):
+                self.now += 601
+                post = dict(conversation_id="chat", message_id=str(index), sender_id="peer",
+                            created_at=self.now, text="Repeated synthetic content", thread_id="")
+                self.assertTrue(accept(post))
+                self.assertFalse(accept(post))
+                maintenance()
+                heartbeat()
+                self.assertFalse(stopped())
+                self.assertEqual(self.inbox.get("connection"), "subscribed")
+            self.stop()
+
+        adapter = SimpleNamespace(identity=lambda: "own", stream=stream)
+        with (self.runtime(), self.execution() as (execute, finish),
+              patch.object(self.inbox, "recover_one"),
+              patch("codex_chat_worker.session.time.monotonic", side_effect=lambda: self.now),
+              patch("codex_chat_worker.session.deliver_hooks", side_effect=AssertionError("hooks forbidden"))):
+            run_session(self.inbox, adapter)
+        execute.assert_not_called()
+        self.assertEqual(self.store.db.execute(
+            "SELECT COUNT(*) FROM session_inbox WHERE status='pending'").fetchone()[0], 3)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM session_executions").fetchone()[0], 20)
+
     def test_cutoff_after_identity_prevents_streaming(self):
         def identity():
             self.now = instant(17)
