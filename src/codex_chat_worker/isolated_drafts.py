@@ -93,7 +93,8 @@ def request_body(cfg, payload, guard):
         data = json.loads(guard.redact(encoded(data).decode()))
     except (AttributeError, KeyError, TypeError, ValueError):
         raise ExecutionError("isolated_invalid_payload") from None
-    body = dict(model=cfg.session_model, instructions=INSTRUCTIONS, input="",
+    # The native provider-qualified name maps to the gateway model identifier.
+    body = dict(model=cfg.session_model.removeprefix("ringapi/"), instructions=INSTRUCTIONS, input="",
                 store=False, stream=False, tools=[], reasoning={"effort": "low"},
                 max_output_tokens=cfg.session_output_tokens,
                 text={"format": {"type": "json_schema", "name": "reply_drafts",

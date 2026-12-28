@@ -59,6 +59,11 @@ class IsolatedDraftTests(unittest.TestCase):
         self.assertEqual(value["max_output_tokens"], 768)
         self.assertTrue(json.loads(value["input"])["truncated"])
 
+    def test_request_maps_native_model_name_to_gateway_identifier(self):
+        body, _ = module.request_body(self.cfg, self.payload, self.guard)
+        self.assertEqual(json.loads(body)["model"], "gpt-6.1-sol")
+        self.assertEqual(self.cfg.session_model, "ringapi/gpt-6.1-sol")
+
     def test_malformed_payloads_are_rejected(self):
         cases = [None, {}, {"items": []}, {"items": [None]}, {"items": [{"event_id": []}]},
                  {"items": [{"event_id": ""}]}, {"items": [{"event_id": "a", "text": 3}]},
@@ -141,6 +146,7 @@ class IsolatedDraftTests(unittest.TestCase):
                 self.assertEqual(repeated.exception.code, 429)
                 repeated.exception.close()
                 upstream.assert_called_once()
+                self.assertEqual(json.loads(upstream.call_args.args[1])["model"], "gpt-6.1-sol")
 
     def test_sealed_broker_rejects_request_with_delayed_body(self):
         body, ids = module.request_body(self.cfg, self.payload, self.guard)

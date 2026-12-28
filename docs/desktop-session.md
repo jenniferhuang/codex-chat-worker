@@ -63,6 +63,11 @@ disallowed. A compatible Codex build is required. The isolated `session-doctor`
 checks the optional WebSocket dependency and in-hours provider credential
 availability, without executing a model request or proving gateway compatibility.
 
+The native Codex configuration uses `ringapi/gpt-6.1-sol`. The broker sends
+`gpt-6.1-sol` as the gateway request model ID. Both names select the same model.
+The gateway credential remains in the private key file and the execution
+schedule, request limits, and token budgets apply to validation attempts too.
+
 | Boundary | Isolated profile behavior |
 | --- | --- |
 | Schedule | Monday–Friday, 09:00 inclusive to 17:00 exclusive, Asia/Shanghai |
