@@ -141,3 +141,9 @@ chat-worker --config /path/to/local-config.toml dispatch
 Credentials are read from the process environment or an explicitly referenced private JSON file. Environment values take precedence; secrets are never copied into the repository. OAuth tokens stay in memory. Runtime databases, local configuration, auth files, logs, and environment files are ignored. Examples contain no real people, conversations, credentials, or captured messages.
 
 Run `python3 tools/check_repository.py` before publishing changes. The scanner checks tracked content for common credential patterns and unsafe artifacts, and validates local documentation links. It is a preventive check, not a proof that arbitrary future content contains no secrets.
+
+## License
+
+Copyright 2026 Jennifer Huang.
+
+The original code, documentation, and examples in this repository are licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution. Third-party dependencies retain their own licenses.
