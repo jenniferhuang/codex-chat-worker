@@ -1,0 +1,11 @@
+{
+  "name": "chat-inbox",
+  "version": "0.1.4",
+  "description": "Passive local inbox with explicitly requested AI assistance. No automatic model calls or communication writes.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Chat Inbox",
+    "shortDescription": "Local inbox, AI on request",
+    "category": "Productivity"
+  }
+}

@@ -5,6 +5,26 @@ bound to the installed runtime and private profile. Source data stays outside
 command arguments. The optional launcher permits only inbox read/ack commands,
 and the batch reference remains in the visible notice.
 
+## Passive inbox boundary
+
+The opt-in [inbox-only profile](passive-inbox.md) routes provider messages to
+local presentation records without entering the reasoning scheduler. Separate
+records preserve execution statuses, budgets, failures, and accounting latches.
+Model execution, batch claims, legacy model reads, and communication write
+commands are blocked. The scheduled provider adapter remains read-only.
+Metadata rendering uses bounded provider reads during working hours.
+
+A stdlib HTTP server binds to 127.0.0.1 on a random port. The page polls a
+read-only SQLite API every five seconds. Each chat exposes up to 100 receipts
+per 600-second interval. Bearer authentication, exact Host and Origin checks,
+a nonce-based CSP, no external resources, and DOM text rendering protect local
+messages. The private discovery file has mode 0600. No endpoint runs AI.
+
+The skills-only plugin has implicit invocation disabled and no hooks. An
+explicit user request can open the panel or read a bounded page for analysis.
+These turns use the normal Codex chat budget. The receiver never starts them.
+Passive transcript append is not implemented.
+
 ## Purpose
 
 Codex Chat Worker gives a native agent a controlled way to assist with workplace conversations. It receives selected messages, maintains context, identifies questions, improves the question wording, prepares evidence-linked answers, and watches for later responses. Publishing is a separate, durable operation governed by policy.

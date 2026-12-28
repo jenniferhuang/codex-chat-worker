@@ -1,0 +1,33 @@
+# Synthetic identifiers only. Keep real configuration outside the checkout.
+[worker]
+provider = "ringcentral"
+tenant = "example-workspace"
+own_user_id = "example-worker"
+conversation_ids = ["123"]
+state_dir = "~/.local/state/codex-chat-worker/example-inbox"
+delivery_enabled = false
+context_chars = 6000
+
+[approval]
+mode = "draft"
+
+[agent]
+timeout_seconds = 25
+
+[session]
+thread_id = "00000000-0000-4000-8000-000000000001"
+isolated_drafts = true
+inbox_only = true
+work_hours_only = true
+display_timezone = "Asia/Shanghai"
+delivery_interval_seconds = 600
+batch_messages = 2
+context_messages = 4
+context_older_messages = 2
+context_max_pages = 1
+direct_mentions = false
+requests_per_day = 20
+requests_per_hour = 0
+tokens_per_day = 100000
+input_tokens = 4096
+output_tokens = 768

@@ -393,6 +393,25 @@ class RingCentralSessionAdapter:
                 "text": self._mentions(post["text"], warnings),
                 "display_time": datetime.fromtimestamp(post["created_at"], zone).strftime("%Y/%m/%d %H:%M:%S")}
 
+    def render_receipt(self, post):
+        """Resolve bounded presentation metadata without history or a model."""
+        self.name_lookups = 0
+        warnings = set()
+        info = self._chat_info(post["conversation_id"], warnings)
+        title = self._conversation_title(post["conversation_id"], info, warnings)
+        def mention(match):
+            kind, identifier = match[1].title(), match[2]
+            if kind == "Person":
+                name = self._person_name(identifier, warnings)
+            else:
+                name = self._conversation_title(identifier, self._chat_info(identifier, warnings), warnings, "Team")
+            return "@" + name
+        # The browser renders textContent. Keep names as plain text here.
+        text = self.guard.redact(MENTION.sub(mention, post["text"]))
+        return {**post, "sender_name": self._person_name(post["sender_id"], warnings),
+                "text": text, "chat_name": title,
+                "warnings": sorted(warnings)}
+
     def context(self, source, exclude_message_ids=()):
         self.name_lookups = 0
         cid, anchor = source["conversation_id"], source["created_at"]

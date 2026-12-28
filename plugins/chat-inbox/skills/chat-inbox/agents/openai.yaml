@@ -1,0 +1,5 @@
+interface:
+  display_name: "Chat Inbox"
+  short_description: "Read local messages when explicitly asked"
+policy:
+  allow_implicit_invocation: false

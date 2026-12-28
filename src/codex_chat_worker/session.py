@@ -45,7 +45,7 @@ def check_queue(config):
             import websocket
         except ImportError:
             raise WorkerError("install_session_dependency_extra") from None
-        return {"executor": "isolated", "websocket_dependency": "present",
+        return {"executor": "disabled" if config.session_inbox_only else "isolated", "websocket_dependency": "present",
                 "reply_policy": "draft_only", "live_authentication": "not_checked"}
     if config.session_reader_command:
         reader = Path(config.session_reader_command[0])
@@ -174,6 +174,9 @@ class SessionInbox:
                                         (clock() + 86400, row[0]))
                 self.set("permission_policy_v1", True)
         self.batches = SessionBatches(self)
+        if config.session_inbox_only:
+            from .passive_inbox import initialize
+            initialize(self)
 
     def get(self, key, default=None):
         raw = self.store.meta("session." + key)
@@ -239,6 +242,9 @@ class SessionInbox:
             (limit,))]
 
     def route_one(self, run=subprocess.run, *, adapter=None, stop=lambda: False):
+        if self.cfg.session_inbox_only:
+            from .passive_inbox import promote
+            return promote(self, adapter=adapter, stop=stop)
         if (stop() or not is_open(self.cfg, self.clock())
                 or self.cfg.session_isolated_drafts and adapter is None):
             return False
@@ -429,6 +435,8 @@ class SessionInbox:
 
     def status(self):
         return {"thread_id": self.cfg.session_thread_id, "reply_policy": "draft_only",
+                "inbox_only": self.cfg.session_inbox_only,
+                "automatic_ai": not self.cfg.session_inbox_only,
                 "isolated_drafts": self.cfg.session_isolated_drafts,
                 "schedule": {"enabled": self.cfg.session_work_hours_only,
                              "timezone": "Asia/Shanghai", "weekdays": ["Mon", "Tue", "Wed", "Thu", "Fri"],

@@ -1,0 +1,11 @@
+{
+  "name": "codex-chat-worker",
+  "owner": {"name": "codex-chat-worker maintainers"},
+  "plugins": [
+    {
+      "name": "chat-inbox",
+      "source": "./plugins/chat-inbox",
+      "description": "Read the local workplace inbox only when explicitly asked."
+    }
+  ]
+}

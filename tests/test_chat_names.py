@@ -69,6 +69,16 @@ class ChatNameTests(unittest.TestCase):
     def cached(self, key):
         return json.loads(self.store.meta(key, "null"))
 
+    def test_passive_receipt_uses_plain_names_and_no_history(self):
+        self.metadata["name"] = "Example & Evaluations SDET"
+        self.people["peer"] = "Example & [Peer]"
+        self.source["text"] = "Hello ![:Person](peer) <img src=x>"
+        rendered = self.adapter.render_receipt(self.source)
+        self.assertEqual(rendered["chat_name"], "Example & Evaluations SDET")
+        self.assertEqual(rendered["sender_name"], "Example & [Peer]")
+        self.assertEqual(rendered["text"], "Hello @Example & [Peer] <img src=x>")
+        self.assertFalse(any("/posts" in path for _, path in self.calls))
+
     def persist(self, key, entry):
         with self.store.db:
             self.store.set_meta(key, json.dumps(entry))

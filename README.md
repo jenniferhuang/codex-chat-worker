@@ -21,6 +21,18 @@ flowchart LR
     Worker --> Hooks[Lifecycle hooks and audit events]
 ```
 
+## Passive inbox and explicit AI
+
+Version 0.1.4 adds a [local Codex plugin and passive inbox](docs/passive-inbox.md).
+Messages appear in an automatically refreshed browser panel alongside a Codex
+conversation. Background reception makes no model or agent calls and requests
+no feedback. AI assistance starts only after an explicit request in Codex.
+The current desktop integration does not passively append to the transcript.
+
+The inbox-only profile enforces draft-only operation, weekday 09:00–17:00
+Asia/Shanghai reception, persistent 600-second per-chat presentation intervals,
+and provider-message deduplication. It preserves existing state and budgets.
+
 ## Start with the design
 
 - [Architecture and boundaries](docs/architecture.md)
@@ -54,12 +66,11 @@ This is an initial reference implementation for a single worker and one service 
 
 ## Releases and installation
 
-The **0.1.3 source** adds an opt-in isolated draft profile. See the
-[release notes](docs/releases/v0.1.3.md) and
-[configuration guide](docs/desktop-session.md#isolated-short-session-profile).
-This source update does not publish a release or upgrade an installed receiver.
-
-[v0.1.2 preview](https://github.com/jenniferhuang/codex-chat-worker/releases/tag/v0.1.2) provides a Python wheel, source archive, and checksums. Follow the [installation guide](docs/install.md) to install it in a private virtual environment. The package is not published to PyPI. Offline tests and package smoke tests cover the release. Live behavior depends on account permissions and the selected client.
+The **0.1.4 preview** includes a passive inbox, native skills-only Codex plugin,
+Python wheel, source archive, and checksums. Read the
+[release notes](docs/releases/v0.1.4.md), [installation guide](docs/install.md),
+and [passive inbox guide](docs/passive-inbox.md). The package is not published
+to PyPI. Earlier automatic profiles remain opt-in and backward compatible.
 
 Codex is installed separately. The current source starts with CLI **0.180.0** as its capability-checked baseline and makes selection visible:
 

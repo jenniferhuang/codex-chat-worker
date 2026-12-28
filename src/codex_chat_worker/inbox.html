@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聊天收件箱</title>
+<style nonce="__NONCE__">
+:root{color-scheme:light dark;font-family:system-ui,sans-serif;background:#10151d;color:#e5edf6}*{box-sizing:border-box}body{max-width:980px;margin:auto;padding:24px}header{border-bottom:1px solid #344254;padding-bottom:20px}h1{font-size:26px;margin:0 0 12px}p{line-height:1.65}.badge{display:inline-block;background:#173c31;color:#b6f2d3;border:1px solid #39765e;padding:5px 10px;border-radius:20px;font-size:13px}.muted{color:#b0becc;font-size:13px}nav{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}button,input{font:inherit;background:#202c3b;color:inherit;border:1px solid #50647b;border-radius:7px;padding:9px 12px}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}input{flex:1;min-width:150px}article{background:#17212d;border:1px solid #344254;border-radius:12px;padding:18px;margin:12px 0}h2{margin:0;font-size:17px}a{color:#99ccff}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 system-ui,sans-serif}details{font-size:12px;color:#b0becc}footer{margin:24px 0;color:#b0becc;font-size:13px}#error{color:#ffb7b7}#empty{padding:32px 0}button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #99ccff;outline-offset:3px}
+</style>
+<header><h1>聊天收件箱</h1><span class="badge">自动 AI 已关闭 · 仅本机展示</span>
+<p>新消息自动收录。只有你在 Codex 输入请求时，AI 才会分析、写代码或拟回复。这里不会发送 RingCentral 消息，也不会要求反馈。</p>
+<p class="muted">周一至周五 09:00–17:00 · Asia/Shanghai · 同一聊天每 10 分钟展示新一批消息<br>此面板每 5 秒检查本机收件箱。聊天正文不会自动追加消息。</p>
+<div id="status" role="status">正在读取本机状态…</div><p id="error" role="alert"></p></header>
+<nav><input id="filter" type="search" placeholder="筛选当前页的聊天、发送人或内容" aria-label="筛选当前页"><button id="latest">返回最新</button><button id="older" disabled>更早消息</button></nav>
+<main id="messages"></main><p id="empty" hidden>当前没有可展示的消息。</p>
+<footer>原文属于外部内容。链接只会在你点击后打开。需要 AI 帮助时，可复制原文并在 Codex 主动提问。当前页最多展示 50 条，较早消息可翻页查看。</footer>
+<script nonce="__NONCE__">
+const key='local-inbox-token', params=new URLSearchParams(location.hash.slice(1));
+if(params.has('token')){sessionStorage.setItem(key,params.get('token'));history.replaceState(null,'',location.pathname)}
+const token=sessionStorage.getItem(key)||'';
+let before=null,next=null,items=[],busy=false;
+const el=id=>document.getElementById(id);
+function node(tag,text,className){const n=document.createElement(tag);n.textContent=text;if(className)n.className=className;return n}
+function render(){
+ const filter=el('filter').value.toLocaleLowerCase();el('messages').replaceChildren();
+ const selected=items.filter(i=>[i.chat_name,i.sender_name,i.text].join(' ').toLocaleLowerCase().includes(filter));
+ for(const i of selected){
+  const card=document.createElement('article'),heading=document.createElement('h2');
+  if(/^rcapp:\/\/l\/messages\/[0-9]+$/.test(i.chat_url)){const a=node('a',i.chat_name);a.href=i.chat_url;heading.append(a)}else heading.textContent=i.chat_name;
+  card.append(heading,node('p',i.sender_name+'  ('+i.display_time+')','muted'),node('pre',i.text));
+  if(i.text_truncated)card.append(node('p','原文超过 12,000 字符，当前展示已截断。','muted'));
+  const details=document.createElement('details');details.append(node('summary','消息标识与读取状态'),node('pre','message ID  '+i.message_id+'\nevent ID  '+i.event_id+'\n本地状态  '+i.status+'\n'+(i.warnings||[]).join(', ')));card.append(details);
+  const copy=node('button','复制原文');copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(i.chat_name+'\n'+i.sender_name+' ('+i.display_time+')\n'+i.text+'\nmessage ID '+i.message_id+'\nevent ID '+i.event_id);copy.textContent='已复制'}catch{copy.textContent='请选中原文复制'}});card.append(copy);el('messages').append(card);
+ }el('empty').hidden=selected.length>0;el('older').disabled=!next;
+}
+async function refresh(){
+ if(busy)return;busy=true;
+ try{
+  if(!token)throw Error('请从本机 inbox-panel.json 中的入口重新打开面板。');
+  const response=await fetch('/api/inbox?limit=50'+(before?'&before='+before:''),{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+  if(!response.ok)throw Error('本机收件箱暂不可读，请检查后台状态或重新打开入口。');
+  const data=await response.json();items=data.items||[];next=data.next_before;render();
+  el('status').textContent='接收器  '+data.connection+' · 等待聊天间隔  '+(data.waiting_for_interval||0)+' 条 · '+(before?'历史页 · ':'最新页 · ')+new Date().toLocaleTimeString();
+  el('error').textContent=data.malformed_receipts?'有 '+data.malformed_receipts+' 条记录无法展示。':'';
+ }catch(error){el('error').textContent=error.message}finally{busy=false}
+}
+el('filter').addEventListener('input',render);el('older').addEventListener('click',()=>{before=next;refresh()});el('latest').addEventListener('click',()=>{before=null;refresh()});
+refresh();setInterval(refresh,5000);
+</script></html>

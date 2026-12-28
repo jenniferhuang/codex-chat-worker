@@ -56,6 +56,7 @@ class Config:
     session_conversation_names: dict[str, str] = field(default_factory=dict)
     session_local_alert_senders: dict[str, list[str]] = field(default_factory=dict)
     session_isolated_drafts: bool = False
+    session_inbox_only: bool = False
     session_work_hours_only: bool = False
     session_requests_per_day: int = 20
     session_requests_per_hour: int = 4
@@ -111,8 +112,10 @@ class Config:
             raise WorkerError("invalid_hook_command")
         if not isinstance(self.session_thread_id, str):
             raise WorkerError("invalid_session_thread")
-        if any(type(v) is not bool for v in (self.session_isolated_drafts, self.session_work_hours_only)):
+        if any(type(v) is not bool for v in (self.session_isolated_drafts, self.session_inbox_only, self.session_work_hours_only)):
             raise WorkerError("invalid_session_limits")
+        if self.session_inbox_only and not self.session_isolated_drafts:
+            raise WorkerError("inbox_only_requires_bounded_session_profile")
         # Zero disables the independent hourly cap. Daily request and token
         # budgets still bound execution, including failed reservations.
         for key, low, high in (("session_requests_per_day", 1, 20), ("session_requests_per_hour", 0, 20),
@@ -135,8 +138,8 @@ class Config:
                 raise WorkerError("isolated_drafts_require_bounded_draft_profile")
             if (self.session_model_base_url != "https://ringapi.int.rclabenv.com/v1"
                     or self.session_model != "ringapi/gpt-6.1-sol"
-                    or not isinstance(self.session_model_key_file, Path)
-                    or not self.session_model_key_file.is_absolute()):
+                    or not self.session_inbox_only and (not isinstance(self.session_model_key_file, Path)
+                                                       or not self.session_model_key_file.is_absolute())):
                 raise WorkerError("invalid_isolated_model_configuration")
         if self.session_thread_id:
             if not re.fullmatch(
@@ -201,7 +204,7 @@ def load_config(path):
                 "delivery_interval_seconds", "batch_messages",
                 "context_messages", "context_older_messages", "context_max_pages",
                 "display_timezone", "person_names", "conversation_names", "local_alert_senders",
-                "isolated_drafts", "work_hours_only", "requests_per_day", "requests_per_hour",
+                "isolated_drafts", "inbox_only", "work_hours_only", "requests_per_day", "requests_per_hour",
                 "tokens_per_day", "input_tokens", "output_tokens", "model", "model_base_url", "model_key_file")},
         }
         # Accept older private profiles while switching their default to four

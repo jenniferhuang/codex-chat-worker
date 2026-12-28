@@ -27,8 +27,11 @@ def parser():
     commands = result.add_subparsers(dest="command", required=True)
     for name in ("demo", "doctor", "agent-info", "bootstrap", "drafts", "dispatch", "watches"):
         commands.add_parser(name)
-    for name in ("session-run", "session-status", "session-inbox", "session-doctor", "session-reviews"):
+    for name in ("session-run", "session-panel", "session-status", "session-inbox", "session-doctor", "session-reviews"):
         commands.add_parser(name)
+    local = commands.add_parser("session-local-read")
+    local.add_argument("--limit", type=int, default=50)
+    local.add_argument("--before", type=int)
     for name in ("session-show", "session-context", "session-read", "session-ack",
                  "session-batch-read", "session-batch-ack", "session-review"):
         command = commands.add_parser(name)
@@ -100,6 +103,17 @@ def main(argv=None):
     store = None
     try:
         cfg = load_config(args.config)
+        if args.command == "session-panel":
+            from .inbox_panel import serve_worker
+            return serve_worker(cfg, args.config)
+        if args.command == "session-local-read":
+            from .passive_inbox import read_inbox
+            display(read_inbox(cfg, limit=args.limit, before=args.before))
+            return 0
+        if cfg.session_inbox_only and args.command not in {
+                "session-run", "session-status", "session-inbox", "session-doctor",
+                "session-show", "session-reviews", "session-review", "session-alerts", "doctor"}:
+            raise WorkerError("inbox_only_disallows_agent_and_write_commands")
         if cfg.session_isolated_drafts and args.command in {
                 "run", "bootstrap", "dispatch", "redraft", "session-read", "session-context", "session-batch-read"}:
             raise WorkerError("isolated_drafts_require_session_executor")

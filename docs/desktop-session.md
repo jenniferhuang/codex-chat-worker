@@ -12,6 +12,15 @@ and local acknowledgement are shared worker code. Each additional communication
 service needs its own authentication, event, history, and link adapter plus CLI
 configuration wiring. No adapters for other services are implemented yet.
 
+## Passive inbox profile
+
+Version 0.1.4 adds the inbox_only session setting on the bounded profile.
+It disables automatic agent execution, model reservations, queue notices, and
+feedback requests. Run session-panel for reception and the authenticated local
+browser panel. Read the [passive inbox guide](passive-inbox.md) for the native
+Codex plugin, migration, and UI limitations. This mode does not resume the
+desktop thread or append to its transcript.
+
 ## Isolated short-session profile
 
 Version 0.1.3 adds `session.isolated_drafts = true`. Each immutable batch gets

@@ -268,6 +268,8 @@ class Broker:
 
 
 def execute(cfg, payload, guard, stop=lambda: False):
+    if cfg.session_inbox_only:
+        raise WorkerError("automatic_ai_disabled")
     require_open(cfg, margin=60)
     if stop():
         raise ExecutionError("isolated_stopped")

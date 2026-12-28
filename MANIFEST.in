@@ -3,3 +3,7 @@ recursive-include examples *.toml *.py
 include examples/ringcentral/.env.example
 recursive-include tests *.py
 include tools/check_repository.py
+include tools/build_plugin.py
+recursive-include plugins *.json *.md *.yaml *.py
+include .agents/plugins/marketplace.json
+include src/codex_chat_worker/inbox.html

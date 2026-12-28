@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codex-chat-worker"
-version = "0.1.3"
+version = "0.1.4"
 description = "A native-agent bridge for workplace chat with durable watches and reviewed replies"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,3 +18,6 @@ chat-worker = "codex_chat_worker.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+codex_chat_worker = ["inbox.html"]

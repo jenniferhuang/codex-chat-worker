@@ -36,7 +36,7 @@ class SessionBatches:
             self._release_oversized_pending()
 
     def _release_oversized_pending(self):
-        if not self.inbox.cfg.session_isolated_drafts:
+        if self.inbox.cfg.session_inbox_only or not self.inbox.cfg.session_isolated_drafts:
             return
         batches = self.db.execute(
             "SELECT b.id,b.next_retry FROM session_batches b WHERE b.status='pending' "
@@ -72,6 +72,8 @@ class SessionBatches:
 
     def claim(self):
         now, cfg = self.inbox.clock(), self.inbox.cfg
+        if cfg.session_inbox_only:
+            return None
         if not is_open(cfg, now, margin=60 if cfg.session_isolated_drafts else 0):
             return None
         with self.db:
@@ -152,6 +154,8 @@ class SessionBatches:
     def recover_interrupted(self):
         # Call only under the receiver process lock. An accepted request may
         # have been billed even if its process died before persisting usage.
+        if self.inbox.cfg.session_inbox_only:
+            return 0
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             rows = self.db.execute("SELECT batch_id FROM session_executions WHERE status='reserved'").fetchall()
