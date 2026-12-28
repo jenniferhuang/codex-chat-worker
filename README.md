@@ -89,9 +89,13 @@ The demo uses a temporary database, a mock agent, and an in-memory chat service.
 
 With `session.isolated_drafts = true`, the receiver prepares local reply drafts
 Monday–Friday, 09:00–17:00 **Asia/Shanghai**. It allows at most 20 reserved
-requests per local day, 4 per rolling hour, and 100000 reserved tokens per day.
+requests per local day and 100000 reserved tokens per day. The hourly cap
+defaults to 4. Set `session.requests_per_hour = 0` to disable that independent
+cap while retaining the daily and per-request budgets.
 Each batch contains at most 2 events, with a per-conversation cooldown of at
-least 600 seconds. Input and output budgets are 4096 and 768 tokens.
+least 600 seconds. Duplicate notifications do not reset the interval or stop
+reception. Pending new posts continue automatically when eligible. Input and
+output budgets are 4096 and 768 tokens.
 
 Only redacted, size-bounded text for a no-tools draft request enters the model,
 with truncation as needed. The complete backend-rendered review payload stays

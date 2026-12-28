@@ -71,19 +71,41 @@ schedule, request limits, and token budgets apply to validation attempts too.
 | Boundary | Isolated profile behavior |
 | --- | --- |
 | Schedule | Monday–Friday, 09:00 inclusive to 17:00 exclusive, Asia/Shanghai |
-| Requests | At most 20 reservations per local day and 4 per rolling hour |
+| Requests | At most 20 reservations per local day, with a default of 4 per rolling hour |
 | Daily budget | At most 100000 reserved input-plus-output tokens |
 | Per request | 4096 input budget and 768 maximum output tokens, low reasoning effort |
 | Batch and cooldown | At most 2 events, at least 600 seconds per conversation after success or failure |
 | Context | At most 4 same-day or 2 older/mixed-date messages, 1 history page, 6000 characters |
 | Execution | Configured deadline up to 25 seconds, one upstream model attempt, no automatic model retries |
 
-Limits can be tightened within configuration validation. A claim reserves the
+Set `requests_per_hour = 0` to disable the independent hourly request cap.
+Positive values from 1 through 20 set a rolling-hour cap. The default remains 4.
+The daily request limit, daily token budget, per-request token bounds, work
+window, and per-conversation cooldown still apply when the hourly cap is disabled.
+Exhausted hourly or daily budgets leave events pending and resume automatically
+when capacity becomes available during work hours. Reception stays active within
+the work window while draft generation waits for capacity.
+
+Other limits can be tightened within configuration validation. A claim reserves the
 full input-plus-output budget before context retrieval or execution. At the
 shown limits this is 4864 tokens per batch. Failed and unused reservations
 remain charged to the local budget for that day. Verified actual usage is
 recorded separately. These local counters cover one state directory and do not
 coordinate other gateway clients or profiles.
+
+Replayed notifications with the same conversation and message ID do not create
+another draft or reset the cooldown. New posts, including posts with repeated
+text, remain pending until that conversation's 600-second interval ends. Other
+conversations retain independent deadlines. Continued arrivals do not postpone
+the existing deadline. A process restart preserves pending work and deadlines.
+
+Local deployments can run `tools/supervised_session.py --config <private-profile>`
+to start the isolated receiver and refresh an owner-only `reviews.md` panel in
+the configured state directory every five seconds. Its schedule and request,
+token, and cooldown text comes from the validated profile. The panel includes
+the pending message count and supports validated numeric `rcapp://l/messages/`
+chat links. The presenter only reads local state and writes the panel. It never
+queues desktop turns or contacts a communication service.
 
 Only redacted plain-text fields needed for drafting enter the upstream request,
 including selected message text and a shortened context extract. The broker

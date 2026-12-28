@@ -38,7 +38,8 @@ def reserve(db, cfg, batch_id, now):
     usage = totals(db, now)
     amount = cfg.session_input_tokens + cfg.session_output_tokens
     if (usage['requests_today'] >= cfg.session_requests_per_day
-            or usage['requests_last_hour'] >= cfg.session_requests_per_hour
+            or (cfg.session_requests_per_hour > 0
+                and usage['requests_last_hour'] >= cfg.session_requests_per_hour)
             or usage['reserved_tokens_today'] + amount > cfg.session_tokens_per_day):
         return False
     db.execute("INSERT INTO session_executions(batch_id,local_day,created_at,reserved_tokens) VALUES (?,?,?,?)",

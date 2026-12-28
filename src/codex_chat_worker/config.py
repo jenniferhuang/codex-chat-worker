@@ -113,7 +113,9 @@ class Config:
             raise WorkerError("invalid_session_thread")
         if any(type(v) is not bool for v in (self.session_isolated_drafts, self.session_work_hours_only)):
             raise WorkerError("invalid_session_limits")
-        for key, low, high in (("session_requests_per_day", 1, 20), ("session_requests_per_hour", 1, 4),
+        # Zero disables the independent hourly cap. Daily request and token
+        # budgets still bound execution, including failed reservations.
+        for key, low, high in (("session_requests_per_day", 1, 20), ("session_requests_per_hour", 0, 20),
                                ("session_tokens_per_day", 1, 100000), ("session_input_tokens", 1024, 4096),
                                ("session_output_tokens", 128, 768)):
             if type(getattr(self, key)) is not int or not low <= getattr(self, key) <= high:

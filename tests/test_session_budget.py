@@ -123,6 +123,32 @@ class SessionBudgetTests(unittest.TestCase):
         self.assertEqual(budget.totals(self.db, self.now + 3600)["requests_last_hour"], 4)
         self.assertEqual(budget.totals(self.db, self.now + 3600)["requests_today"], 5)
 
+    def test_disabled_hourly_cap_preserves_daily_request_and_token_budgets(self):
+        for limit in ("requests", "tokens"):
+            with self.subTest(limit=limit):
+                db = self.connect()
+                cfg = replace(self.cfg, session_requests_per_hour=0,
+                              session_requests_per_day=6 if limit == "requests" else 20,
+                              session_tokens_per_day=self.reservation * 6 if limit == "tokens" else 100000)
+                for index in range(6):
+                    self.assertTrue(self.reserve(str(index), self.now + index * 10, cfg=cfg, db=db))
+                    self.assertTrue(self.finish(dict(input_tokens=12, output_tokens=7), str(index), db=db))
+                self.assertFalse(self.reserve("over-budget", self.now + 60, cfg=cfg, db=db))
+                self.assertEqual(budget.totals(db, self.now + 60)["requests_last_hour"], 6)
+                self.assertEqual(budget.totals(db, self.now + 60)["reserved_tokens_today"], self.reservation * 6)
+                self.assertEqual(budget.blocked(db), "")
+                self.assertTrue(self.reserve("next-day", instant(day=22), cfg=cfg, db=db))
+
+    def test_relaxed_positive_hourly_cap_still_denies_and_automatically_resumes(self):
+        cfg = replace(self.cfg, session_requests_per_hour=6)
+        for index in range(6):
+            self.assertTrue(self.reserve(str(index), self.now + index, cfg=cfg))
+        self.assertFalse(self.reserve("waiting", self.now + 3599, cfg=cfg))
+        self.assertEqual(budget.blocked(self.db), "")
+        self.reopen()
+        self.assertTrue(self.reserve("waiting", self.now + 3600, cfg=cfg))
+        self.assertEqual(budget.totals(self.db, self.now + 3600)["requests_today"], 7)
+
     def test_default_daily_limit_allows_twenty_and_denies_twenty_first(self):
         for index in range(20):
             now = self.now + (index // 4) * 3600 + index % 4
@@ -360,10 +386,10 @@ class SessionBudgetBatchTests(unittest.TestCase):
         self.store.close()
         self.open_store()
 
-    def add(self, source_id, conversation="chat"):
+    def add(self, source_id, conversation="chat", text=None):
         self.assertTrue(self.inbox.accept(dict(
             conversation_id=conversation, message_id=source_id, sender_id="peer",
-            created_at=self.now + 0.01, text="Synthetic message " + source_id, thread_id="")))
+            created_at=self.now + 0.01, text=text if text is not None else "Synthetic message " + source_id, thread_id="")))
         return self.db.execute("SELECT id FROM session_inbox WHERE conversation=? AND source_id=?",
                                (conversation, source_id)).fetchone()[0]
 
@@ -432,6 +458,30 @@ class SessionBudgetBatchTests(unittest.TestCase):
         self.now += 1
         self.assertEqual(self.inbox.batches.claim()["id"], later)
         self.assertEqual(budget.totals(self.db, self.now)["requests_today"], 2)
+
+    def test_duplicates_do_not_extend_cooldown_or_stop_other_chats_or_later_batches(self):
+        self.inbox.cfg = replace(self.cfg, session_requests_per_hour=0)
+        first = self.add("first")
+        self.assertEqual(self.inbox.batches.claim()["id"], first)
+        self.assertTrue(self.inbox.batches.finish_isolated(first, self.result(first)))
+        original = self.inbox.show(first)["source"]
+        for index in range(1, 5):
+            self.now += 599
+            self.assertFalse(self.inbox.accept(original))
+            later = self.add("repeat-" + str(index), text=original["text"])
+            if index == 1:
+                other = self.add("other", "other")
+                self.assertEqual(self.inbox.batches.claim()["id"], other)
+                self.assertTrue(self.inbox.batches.finish_isolated(other, self.result(other)))
+            self.assertIsNone(self.inbox.batches.claim())
+            self.now += 1
+            self.reopen()
+            self.inbox.cfg = replace(self.cfg, session_requests_per_hour=0)
+            self.assertEqual(self.inbox.batches.claim()["id"], later)
+            self.assertTrue(self.inbox.batches.finish_isolated(later, self.result(later)))
+        self.assertEqual(budget.totals(self.db, self.now)["requests_last_hour"], 6)
+        self.assertEqual(budget.blocked(self.db), "")
+        self.assertEqual(self.inbox.show(first)["attempts"], 1)
 
     def test_known_failure_has_no_retry_refund_or_latch_and_new_batch_waits_cooldown(self):
         first = self.add("first")

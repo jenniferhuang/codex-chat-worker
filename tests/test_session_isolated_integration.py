@@ -207,6 +207,25 @@ class SessionIsolatedIntegrationTests(unittest.TestCase):
         execute.assert_not_called()
         finish.assert_called_once_with(event_id, None, error="provider_http_403", uncertain=False)
 
+    def test_hourly_cap_can_be_disabled_or_relaxed_without_relaxing_other_bounds(self):
+        self.assertEqual(self.cfg.session_requests_per_hour, 4)
+        for value in (0, 1, 4, 6, 20):
+            with self.subTest(hourly=value):
+                cfg = replace(self.cfg, session_requests_per_hour=value).validate()
+                self.assertEqual(cfg.session_requests_per_day, 20)
+                self.assertEqual(cfg.session_tokens_per_day, 100000)
+                self.assertTrue(cfg.session_work_hours_only)
+                self.assertFalse(cfg.delivery_enabled)
+        for key, values in (("session_requests_per_hour", (-1, 21, True, 0.0, "0")),
+                            ("session_requests_per_day", (0, 21)),
+                            ("session_tokens_per_day", (0, 100001)),
+                            ("session_input_tokens", (4097,)),
+                            ("session_output_tokens", (769,))):
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    with self.assertRaisesRegex(WorkerError, "invalid_session_limits"):
+                        replace(self.cfg, **{key: value}).validate()
+
     def test_unexpected_execution_failure_is_conservative_and_hides_details(self):
         event_id = self.add()
         with self.execution(error=ValueError("synthetic-private-detail")) as (execute, finish):
@@ -338,6 +357,49 @@ class SessionIsolatedIntegrationTests(unittest.TestCase):
               patch.object(self.inbox, "route_one", side_effect=AssertionError("offline model forbidden"))):
             run_session(self.inbox, adapter)
         adapter.identity.assert_called_once_with()
+
+    def test_relaxed_hourly_limit_keeps_streaming_and_drafting_every_ten_minutes(self):
+        self.inbox.cfg = replace(self.cfg, session_requests_per_hour=0).validate()
+        start, ids = self.now, []
+        previous = None
+
+        def stream(accept, confirmed, heartbeat, maintenance, stopped):
+            nonlocal previous
+            confirmed()
+            for index in range(6):
+                self.now = start + index * 600
+                if previous is not None:
+                    self.assertFalse(accept(previous))
+                previous = dict(conversation_id="chat", message_id=str(index), sender_id="peer",
+                                created_at=self.now + 0.01, text="Repeated synthetic content", thread_id="")
+                self.assertTrue(accept(previous))
+                maintenance()
+                self.assertFalse(stopped())
+                self.assertEqual(self.inbox.get("connection"), "subscribed")
+                ids.append(self.store.db.execute(
+                    "SELECT id FROM session_inbox WHERE source_id=?", (str(index),)).fetchone()[0])
+                self.assertEqual(self.inbox.show(ids[-1])["status"], "drafted")
+            self.stop()
+
+        def draft(cfg, payload, guard, **kwargs):
+            return dict(input_tokens=100, output_tokens=20,
+                        items=[dict(event_id=item["event_id"], draft="Synthetic draft")
+                               for item in payload["items"]])
+
+        adapter = SimpleNamespace(identity=lambda: "own", stream=stream,
+                                  context=self.adapter.context, render_source=self.adapter.render_source)
+        persist = self.inbox.batches.finish_isolated
+        with (self.runtime(), self.execution() as (execute, finish),
+              patch.object(self.inbox, "recover_one"),
+              patch("codex_chat_worker.session.time.monotonic", side_effect=lambda: self.now),
+              patch("codex_chat_worker.session.deliver_hooks", side_effect=AssertionError("hooks forbidden"))):
+            execute.side_effect = draft
+            finish.side_effect = persist
+            run_session(self.inbox, adapter)
+        self.assertEqual(execute.call_count, 6)
+        self.assertEqual(len(set(ids)), 6)
+        self.assertEqual(self.inbox.status()["budget"]["requests_last_hour"], 6)
+        self.assertEqual(self.inbox.status()["session_budget_blocked"], "")
 
     def test_cutoff_after_identity_prevents_streaming(self):
         def identity():
